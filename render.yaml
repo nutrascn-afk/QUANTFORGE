@@ -13,7 +13,7 @@ services:
       - key: LIVE_TRADING_ENABLED
         value: "false"
       - key: BOT_AUTORUN
-        value: "false"
+        value: "true"
       - key: DATABASE_PATH
         value: /tmp/quantforge.db
       - key: CORS_ORIGINS
