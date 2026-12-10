@@ -137,3 +137,27 @@ def test_completed_bar_timestamp_uses_last_closed_candle_end():
     frame = make_frame(4)
     expected = frame.index[-2] + (frame.index[-1] - frame.index[-2])
     assert completed_bar_as_of(frame) == expected.to_pydatetime()
+
+
+def test_execution_simulator_estimates_partial_market_fills_and_costs():
+    from backend.execution_sim import simulate_execution
+    frame = make_frame(180)
+    result = simulate_execution(frame, "buy", 100, spread_bps=4, slippage_bps=3, fee_rate=0.001)
+    assert result["status"] == "partial"
+    assert result["filled_quantity"] > 0
+    assert result["unfilled_quantity"] > 0
+    assert result["fill_price"] > result["reference_price"]
+    assert result["estimated_total_cost"] > 0
+    assert result["limitations"].startswith("Not an exchange fill")
+
+
+def test_execution_simulator_limit_order_requires_candle_touch():
+    from backend.execution_sim import simulate_execution
+    frame = make_frame(180)
+    reference = float(frame.close.iloc[-2])
+    touched = simulate_execution(frame, "buy", 10, "limit", reference * 0.997)
+    untouched = simulate_execution(frame, "buy", 10, "limit", reference * 0.90)
+    assert touched["status"] in {"filled", "partial"}
+    assert touched["limit_touched"] is True
+    assert untouched["status"] == "unfilled"
+    assert untouched["filled_quantity"] == 0
