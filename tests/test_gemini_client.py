@@ -1,3 +1,4 @@
+import asyncio
 import httpx
 import pytest
 from backend.gemini_client import unique_keys, ordered_keys, generate_content, GeminiPoolError
@@ -9,8 +10,7 @@ def test_round_robin_order_rotates_starting_key():
     assert ordered_keys(("one", "two"), 0) == ("one", "two")
     assert ordered_keys(("one", "two"), 1) == ("two", "one")
 
-@pytest.mark.asyncio
-async def test_quota_error_fails_over_to_second_key(monkeypatch):
+def test_quota_error_fails_over_to_second_key(monkeypatch):
     calls=[]
     class Response:
         def __init__(self,status): self.status_code=status
@@ -27,12 +27,11 @@ async def test_quota_error_fails_over_to_second_key(monkeypatch):
             calls.append(headers["x-goog-api-key"])
             return Response(429 if headers["x-goog-api-key"]=="first" else 200)
     monkeypatch.setattr("backend.gemini_client.httpx.AsyncClient",Client)
-    result=await generate_content("model","prompt",{},("first","second"))
+    result=asyncio.run(generate_content("model","prompt",{},("first","second")))
     assert result["candidates"][0]["content"]["parts"][0]["text"]=="ok"
     assert calls==["first","second"]
 
-@pytest.mark.asyncio
-async def test_bad_request_does_not_retry_other_key(monkeypatch):
+def test_bad_request_does_not_retry_other_key(monkeypatch):
     calls=[]
     class Response:
         def raise_for_status(self):
@@ -47,10 +46,9 @@ async def test_bad_request_does_not_retry_other_key(monkeypatch):
             return Response()
     monkeypatch.setattr("backend.gemini_client.httpx.AsyncClient",Client)
     with pytest.raises(GeminiPoolError):
-        await generate_content("model","prompt",{},("first","second"))
+        asyncio.run(generate_content("model","prompt",{},("first","second")))
     assert calls==["first"]
 
-@pytest.mark.asyncio
-async def test_no_keys_fails_clearly():
+def test_no_keys_fails_clearly():
     with pytest.raises(GeminiPoolError):
-        await generate_content("model","prompt",{},())
+        asyncio.run(generate_content("model","prompt",{},()))
