@@ -148,15 +148,21 @@ async def auto_scan_loop():
 @asynccontextmanager
 async def lifespan(app):
     if cloud_store.enabled:
+        restore_errors=[]
         try:
             store.import_cloud_events(cloud_store.load_events())
+        except Exception as exc:
+            restore_errors.append("event history: "+str(exc))
+        try:
             snapshot=cloud_store.load_state()
             if snapshot:
                 with broker_lock: broker.restore_state(snapshot)
             else:
                 persist_broker_state()
         except Exception as exc:
-            cloud_store.last_error=str(exc)
+            restore_errors.append("broker snapshot: "+str(exc))
+        if restore_errors:
+            cloud_store.last_error="; ".join(restore_errors)
     tasks=[]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
     if settings.ai_daily_review_enabled and settings.gemini_api_keys:
