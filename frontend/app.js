@@ -47,6 +47,6 @@ $("assetSearch").addEventListener("input",()=>{const q=$("assetSearch").value.to
 $("assetSearch").addEventListener("change",()=>{loadChart();loadRadar()});
 $("localClock").textContent="--:--:-- UTC";setInterval(()=>$("localClock").textContent=new Date().toLocaleTimeString("es-ES",{hour12:false,timeZone:"UTC"})+" UTC",1000);
 window.addEventListener("resize",()=>{drawCandles(lastCandles);if(lastState)loadEvents()});
-(async()=>{updateInstrumentOptions(false);const ok=await checkApi();if(ok){try{await refresh();await Promise.all([loadEvents(),loadMemory(),loadNews(),loadRadar(),loadBotStatus(),loadRiskConfig()])}catch(e){}}})();
+(async()=>{updateInstrumentOptions(false);const ok=await checkApi();if(ok){try{await refresh();await Promise.all([loadEvents(),loadMemory(),loadNews(),loadRadar(),loadBotStatus(),loadRiskConfig(),loadAiReview()])}catch(e){}}})();
 setInterval(async()=>{if(refreshBusy||document.hidden||!localStorage.getItem(TOKEN_KEY))return;refreshBusy=true;try{const ok=await checkApi();if(ok){await refresh();await loadChart();await loadEvents();await loadBotStatus()}}finally{refreshBusy=false}},10000);
 setInterval(()=>{if(!document.hidden&&localStorage.getItem(TOKEN_KEY)){loadRadar();loadMemory();loadNews();loadRiskConfig();loadAiReview()}},60000);
