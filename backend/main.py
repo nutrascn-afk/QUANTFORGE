@@ -243,7 +243,7 @@ def portfolio_valuation():
         price=fallback_marks.get(position.symbol,position.entry)
         fresh=False
         try:
-            frame=market_data.candles(position.symbol,settings.scan_market,"1m",60)
+            frame=market_data.candles(position.symbol,getattr(position,"market","crypto"),"1m",60)
             if not frame.empty:
                 price=float(frame.close.iloc[-1])
                 fresh=True
@@ -255,7 +255,7 @@ def portfolio_valuation():
         exit_price=price*(1-transaction_cost if position.side=="long" else 1+transaction_cost)
         exit_fee=abs(exit_price*position.quantity)*fee_rate
         net=gross-position.entry_fee-exit_fee
-        enriched.append({"symbol":position.symbol,"side":position.side,"quantity":position.quantity,
+        enriched.append({"symbol":position.symbol,"market":getattr(position,"market","crypto"),"side":position.side,"quantity":position.quantity,
             "entry":position.entry,"mark_price":price,"unrealized_pnl":net,"price_fresh":fresh})
     equity=cash+sum(p.margin+(marks.get(p.symbol,p.entry)-p.entry)*p.quantity*(1 if p.side=="long" else -1) for p in positions)
     total_pnl=equity-initial_balance
@@ -484,7 +484,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
-   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions,closed_trades=broker.trades[-200:],execution_costs={"fee_rate":settings.fee_rate,"spread_bps":settings.spread_bps,"slippage_bps":settings.slippage_bps},initial_balance=broker.initial_balance)
+   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions,closed_trades=broker.trades[-200:],execution_costs={"fee_rate":settings.fee_rate,"spread_bps":settings.spread_bps,"slippage_bps":settings.slippage_bps},initial_balance=broker.initial_balance,market=market)
    # Hard stop/target first; the supervisor may close a paper position only on dual confirmation.
    if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    else:closed=None
