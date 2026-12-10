@@ -47,7 +47,7 @@ app=FastAPI(title="QUANTFORGE",version="1.2.0",lifespan=lifespan)
 app.add_middleware(CORSMiddleware,allow_origins=list(settings.cors_origins),allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Content-Type","Authorization"])
 @app.middleware("http")
 async def protect_api(request:Request,call_next):
- if request.url.path.startswith("/api/") and request.url.path!="/api/health" and request.method!="OPTIONS":
+ if request.url.path.startswith("/api/") and request.url.path not in {"/api/health","/api/market"} and request.method!="OPTIONS":
   expected=settings.api_access_token
   supplied=request.headers.get("authorization","")
   if expected and not hmac.compare_digest(supplied,"Bearer "+expected):
