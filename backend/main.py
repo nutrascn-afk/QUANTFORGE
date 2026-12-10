@@ -23,7 +23,7 @@ from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
-    walk_forward_validation, portfolio_allocation)
+    walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
 
 settings.validate()
@@ -231,13 +231,17 @@ def research_summary():
     with broker_lock:
         trades=list(broker.trades[-500:])
         positions=list(broker.positions.values())
+        marks=dict(broker.marks)
     allocation=portfolio_allocation(latest_research_frames)
+    stress=portfolio_stress_test(positions,marks,fee_rate=settings.fee_rate,
+        transaction_cost_bps=settings.spread_bps+settings.slippage_bps)
     return {"as_of":datetime.now(timezone.utc).isoformat(),
         "coverage":{"symbols_with_research":len(latest_research),"markets":sorted({v.get("market") for v in latest_research.values()})},
         "latest_symbols":list(latest_research.values())[-60:],
         "portfolio_allocation":allocation,
         "trade_review":store.daily_review_summary(limit=200),
         "monte_carlo":monte_carlo_trade_paths(trades,simulations=1000,initial_balance=settings.initial_balance),
+        "portfolio_stress":stress,
         "open_positions":len(positions),
         "note":"Research outputs are descriptive/indicative, not calibrated predictions or investment advice."}
 
