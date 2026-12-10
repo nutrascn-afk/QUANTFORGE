@@ -28,7 +28,7 @@ def route_strategy_signals(signals,regime):
 
 class AgentPipeline:
     """Three core stages plus six deterministic specialists; Gemini is on-demand."""
-    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None):
+    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None,initial_balance=10000.0):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
             analysis_frame=frame.iloc[:-1] if len(frame)>1 else frame
@@ -59,7 +59,7 @@ class AgentPipeline:
             execution=execution_quality(**(execution_costs or {"fee_rate":0.001,"spread_bps":2,"slippage_bps":3}))
             black_swan=black_swan_risk(anomaly,news)
             allocation=portfolio_allocation(closed_market_frames)
-            review=trade_review(closed_trades or [])
+            review=trade_review(closed_trades or [],initial_balance)
             for name,result in [("volatility_forecast",volatility),("liquidity_proxy",liquidity),("pattern_recognition",patterns),("execution_quality",execution),("black_swan_risk",black_swan),("portfolio_allocation",allocation),("trade_review",review)]:
                 stages.append({"agent":name,"status":result.get("status","complete"),"detail":result.get("note",result.get("level",result.get("method","completed"))),"result":result})
             gate_reasons=[]
