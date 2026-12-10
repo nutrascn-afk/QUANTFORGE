@@ -1,0 +1,91 @@
+from pathlib import Path
+from contextlib import asynccontextmanager
+from fastapi import FastAPI,HTTPException
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel,Field
+from .config import settings
+from .market import MarketData
+from .paper import PaperBroker
+from .store import Store
+from .strategy import generate_signal
+from .backtest import run_backtest
+from .news import headlines
+
+settings.validate()
+store=Store(settings.database_path); market_data=MarketData()
+broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
+ settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
+
+@asynccontextmanager
+async def lifespan(app): yield
+app=FastAPI(title="QUANTFORGE",version="1.0.0",lifespan=lifespan)
+static_dir=Path(__file__).parent.parent/"frontend"
+if static_dir.exists():app.mount("/static",StaticFiles(directory=static_dir),name="static")
+
+class BacktestRequest(BaseModel):
+ symbol:str="BTC/USDT"; market:str="crypto"; timeframe:str="1h"; limit:int=Field(500,ge=60,le=2000)
+
+@app.get("/",response_class=HTMLResponse)
+def home():
+ p=static_dir/"index.html"
+ return p.read_text(encoding="utf-8") if p.exists() else "<h1>QUANTFORGE API</h1>"
+
+@app.get("/api/health")
+def health():return {"status":"ok","mode":"paper-only","live_trading":False,"version":"1.0.0"}
+
+@app.get("/api/state")
+def state():return broker.state()
+
+@app.get("/api/events")
+def events(limit:int=50):return store.recent(max(1,min(limit,200)))
+
+@app.get("/api/news")
+def news(limit:int=20):return headlines(limit=max(1,min(limit,50)))
+
+@app.get("/api/market")
+def market(symbol:str="BTC/USDT",market:str="crypto",timeframe:str="1h",limit:int=300):
+ try:
+  frame=market_data.candles(symbol,market,timeframe,limit)
+  return {"symbol":symbol,"market":market,"timeframe":timeframe,"candles":[
+   {"time":str(i),"open":float(r.open),"high":float(r.high),"low":float(r.low),"close":float(r.close),"volume":float(r.volume)}
+   for i,r in frame.iterrows()]}
+ except Exception as exc:raise HTTPException(502,f"Market data unavailable: {exc}")
+
+@app.post("/api/backtest")
+def backtest(req:BacktestRequest):
+ try:
+  frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
+  result=run_backtest(frame,settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,settings.risk_per_trade)
+  store.log("backtest",{"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe,"result":result})
+  return result
+ except Exception as exc:raise HTTPException(502,f"Backtest could not run: {exc}")
+
+@app.post("/api/scan")
+def scan(symbols:list[str]=["BTC/USDT","ETH/USDT","SOL/USDT"],market:str="crypto",timeframe:str="1h"):
+ if not 1<=len(symbols)<=20:raise HTTPException(400,"Scan requires 1–20 symbols.")
+ results=[]
+ for symbol in symbols:
+  try:
+   frame=market_data.candles(symbol,market,timeframe,300); signal=generate_signal(frame,symbol)
+   item={"symbol":symbol,"signal":signal.__dict__ if signal else None,"status":"ok"}
+   if signal:
+    store.log("signal",item);item["paper_execution"]=broker.open(signal)
+   results.append(item)
+  except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
+ return {"results":results,"state":broker.state()}
+
+@app.post("/api/pause")
+def pause():
+ broker.paused=True;store.log("control",{"paused":True});return {"paused":True}
+
+@app.post("/api/resume")
+def resume():
+ if broker.lock_reason:raise HTTPException(409,f"Risk lock cannot be bypassed: {broker.lock_reason}")
+ broker.paused=False;store.log("control",{"paused":False});return {"paused":False}
+
+@app.post("/api/close/{symbol:path}")
+def close(symbol:str,price:float):
+ result=broker.close(symbol,price)
+ if result.get("closed"):store.log("trade",result)
+ return result
