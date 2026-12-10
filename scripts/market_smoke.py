@@ -5,7 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from backend.market import MarketData
 from backend.indicators import validate_ohlcv
 
-checks=[("BTC/USDT","crypto"),("SPY","stock")]
+checks=[("BTC/USD","crypto"),("SPY","stock")]
 provider=MarketData()
 for symbol,market in checks:
     frame=validate_ohlcv(provider.candles(symbol,market,"1h",120))
