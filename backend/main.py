@@ -32,6 +32,7 @@ from .execution_sim import simulate_execution
 from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
+from .broker_adapters import AlpacaPaperAdapter
 
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
@@ -342,6 +343,15 @@ def health():return {"status":"ok","mode":"paper-only","live_trading":False,"aut
 def persistence_status():
  return {**cloud_store.status(),"configured":cloud_store.enabled,"storage":"supabase" if cloud_store.enabled else "local-only","mode":"paper-only"}
 
+@app.get("/api/brokers")
+def broker_adapter_status():
+    return {"paper_only":True,"active_adapter":"internal_paper",
+        "external_execution_enabled":False,
+        "adapters":[{"adapter":"internal_paper","configured":True,"connected":True,
+                     "enabled_for_execution":True},
+                    AlpacaPaperAdapter.from_environment().status()],
+        "notice":"Alpaca Paper is prepared but deliberately disconnected. QUANTFORGE continues to execute only in its internal simulator."}
+
 @app.get("/api/config")
 def public_config():
  return {"risk_per_trade":settings.risk_per_trade,"max_exposure":settings.max_exposure,"max_daily_loss":settings.max_daily_loss,"max_drawdown":settings.max_drawdown,"paper_mode":settings.paper_mode,"live_trading_enabled":settings.live_trading_enabled}
@@ -480,7 +490,7 @@ def operations_status():
                 "age_seconds":market_data_freshness(item.get("data_as_of"),item.get("timeframe"))["age_seconds"]}
                 for item in research_items]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
-        "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
+        "persistence":cloud_store.status(),"brokers":broker_adapter_status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
         "macro":{"status":macro_context_cache.get("status"),"fetched_at":macro_context_cache.get("fetched_at"),
                  "indicator_count":len(macro_context_cache.get("indicators",[]))},
         "recent_errors":errors[:20],
@@ -588,7 +598,7 @@ AGENT_ROSTER=[
  ("multi_timeframe","Multi-Timeframe","derived_from_ohlcv"),
  ("predictive_model","Predictive Model","platt_calibrated_logistic_with_drift_monitor"),
  ("pattern_recognition","Pattern Recognition","automatic"),
- ("portfolio_allocation","Portfolio Allocation","indicative_only"),
+ ("portfolio_allocation","Portfolio Allocation","dynamic_risk_budget_plus_indicative_weights"),
  ("execution_quality","Execution Quality","estimated_costs"),
  ("trade_review","Trade Review","automatic"),
  ("black_swan","Black Swan Risk","heuristic_alerts"),
