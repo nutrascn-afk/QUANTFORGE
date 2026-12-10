@@ -1,4 +1,4 @@
-name: QUANTFORGE CI - final paper and container verification
+name: QUANTFORGE CI - final scanner query validation
 on:
   push:
     branches: [main]
