@@ -19,3 +19,8 @@ def test_state_has_risk_fields():
  assert response.status_code==200
  body=response.json()
  assert "equity" in body and "drawdown" in body and "open_positions" in body
+
+def test_memory_endpoint_is_available():
+ response=client.get("/api/memory")
+ assert response.status_code==200
+ assert "patterns" in response.json()
