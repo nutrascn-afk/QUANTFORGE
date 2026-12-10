@@ -108,7 +108,10 @@ class PaperBroker:
         return {"closed":True,**trade}
     def _check_limits(self):
         today=datetime.now(timezone.utc).date(); equity=self._equity()
-        if today!=self.day:self.day,self.day_start_equity=today,equity
+        if today!=self.day:
+            self.day,self.day_start_equity=today,equity
+            if self.lock_reason=="Daily loss limit reached.":
+                self.lock_reason=None
         self.peak_equity=max(self.peak_equity,equity)
         daily=(self.day_start_equity-equity)/max(self.day_start_equity,1)
         dd=(self.peak_equity-equity)/max(self.peak_equity,1)
