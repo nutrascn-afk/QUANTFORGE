@@ -45,3 +45,13 @@ def test_unrealized_loss_triggers_daily_risk_lock():
  assert b.open(s)["opened"]
  b.mark("TEST",98)
  assert b.state()["lock_reason"]=="Daily loss limit reached."
+
+def test_exposure_limit_is_portfolio_wide():
+ b=PaperBroker(balance=10000,fee_rate=0,spread_bps=0,slippage_bps=0,
+               risk_fraction=.5,max_exposure=.25)
+ a=Signal("A","long",100,95,115,.7,"test","unit")
+ z=Signal("B","long",100,95,115,.7,"test","unit")
+ first=b.open(a)
+ assert first["opened"]
+ assert first["quantity"]*100<=2500+1e-9
+ assert not b.open(z)["opened"]
