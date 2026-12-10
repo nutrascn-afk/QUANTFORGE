@@ -442,7 +442,7 @@ AGENT_ROSTER=[
  ("order_flow","Order Flow","requires_order_book_data"),
  ("macro_economics","Macro Economics","rss_event_triage"),
  ("multi_timeframe","Multi-Timeframe","derived_from_ohlcv"),
- ("predictive_model","Predictive Model","uncalibrated_logistic_regression"),
+ ("predictive_model","Predictive Model","platt_calibrated_logistic_with_drift_monitor"),
  ("pattern_recognition","Pattern Recognition","automatic"),
  ("portfolio_allocation","Portfolio Allocation","indicative_only"),
  ("execution_quality","Execution Quality","estimated_costs"),
