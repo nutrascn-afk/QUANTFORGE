@@ -103,4 +103,7 @@ def position_supervisor(position,frame,selected_signal=None):
     if adverse:reasons.append("EMA20/EMA50 alignment turned against position")
     if opposite:reasons.append("Opposite strategy signal detected")
     return {"status":"complete","action":action,"reason":"; ".join(reasons) if reasons else "No early-exit condition detected.",
-            "automatic_close":False,"note":"Advisory only. Existing stop-loss and take-profit remain authoritative."}
+            "adverse_trend":bool(adverse),"opposite_signal":bool(opposite),
+            "automatic_exit_eligible":bool(adverse and opposite),
+            "automatic_close":bool(adverse and opposite),
+            "note":"Paper early exit requires adverse EMA alignment AND an opposite strategy signal; hard stop/target remain first."}
