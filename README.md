@@ -123,6 +123,7 @@ The predictive logistic model now uses chronological train/calibration/test part
 - `GET /api/research/strategies` exposes research-only strategy candidates.
 - `GET /api/portfolio/history` returns persistent portfolio snapshots captured at the end of each market scan. The dashboard still samples live valuation every 10 seconds while open; the persistent history is at scan cadence, not a 10-second tick archive.
 - Scan execution is serialized separately from broker state mutations, so public market downloads no longer hold the broker lock. Cloud persistence calls are made after releasing the broker lock.
+- The last completed all-market scan is restored from the event log after restart; autorun waits only the remaining interval instead of immediately repeating a just-completed cycle.
 - Supabase startup restoration attempts event-history import and paper-state restoration independently. Event recovery loads the newest bounded history and replays it chronologically.
 - Yahoo Finance 4-hour requests are derived from hourly OHLCV bars; all providers pass OHLCV validation before strategy analysis.
 
