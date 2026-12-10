@@ -86,6 +86,12 @@ def test_yahoo_4h_requests_hourly_data_and_resamples_ohlcv():
     assert _yahoo_interval("4h") == "60m"
     assert 60 <= len(hourly) < len(frame)
     assert {"open", "high", "low", "close", "volume"} <= set(hourly.columns)
+    from backend.market import MarketData
+    market_data = MarketData()
+    native_four_hour = market_data._finalize(frame, "4h", 300, resample_4h=False)
+    yahoo_four_hour = market_data._finalize(frame, "4h", 300, resample_4h=True)
+    assert len(native_four_hour) == len(frame)
+    assert len(yahoo_four_hour) < len(native_four_hour)
 
 
 def test_portfolio_snapshots_are_persisted_and_returned_chronologically(tmp_path):
