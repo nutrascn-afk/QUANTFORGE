@@ -4,3 +4,5 @@
 /* Compact terminal density: keep secondary panels close to the reference layout. */
 .card{padding:10px}.card h3{margin-bottom:8px}.leftcol,.centercol,.rightcol{gap:8px}.layout{gap:8px}.lower-grid{gap:8px}.lower-grid>.card{padding:9px;min-height:0}.lower-grid .result{padding:6px;line-height:1.4}.lower-grid .controls.compact{margin-bottom:6px}.wide-card{min-height:0;padding:9px}.wide-chart{height:112px}.performance-grid{gap:8px}.performance-grid .wide-chart{height:112px}.agent-list{max-height:390px}.agent-row{padding:5px 7px}.market-stats{margin:7px 0;gap:5px}.market-stats>div{padding:6px 8px}.market-stats b{font-size:10px}.chart-wrap{height:280px}.chart-toolbar .legend{margin:7px 0 4px}.ticker-strip{margin:5px 0 7px}.auth-strip{padding:6px 8px;margin:6px 0}
 @media(max-width:760px){.agent-list{max-height:230px}.chart-wrap{height:245px}.wide-chart,.performance-grid .wide-chart{height:105px}}
+
+.ai-report{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:#081322;border:1px solid #1d3049;border-radius:6px;padding:9px;color:#cbd8e8;font:10px/1.55 ui-monospace,monospace;margin:8px 0}.ai-report:empty{display:none}
