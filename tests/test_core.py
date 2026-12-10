@@ -37,3 +37,11 @@ def test_duplicate_position_is_blocked():
 def test_backtest_reproducible():
  f=candles();a=run_backtest(f);assert a==run_backtest(f)
  assert a["initial_balance"]==10000 and "return_pct" in a
+
+def test_unrealized_loss_triggers_daily_risk_lock():
+ b=PaperBroker(balance=10000,fee_rate=0,spread_bps=0,slippage_bps=0,
+               risk_fraction=.5,max_exposure=.9,max_daily_loss=.01,max_drawdown=.5)
+ s=Signal("TEST","long",100,95,115,.7,"test","unit")
+ assert b.open(s)["opened"]
+ b.mark("TEST",98)
+ assert b.state()["lock_reason"]=="Daily loss limit reached."
