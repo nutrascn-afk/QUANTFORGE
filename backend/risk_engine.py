@@ -77,7 +77,8 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
             bar_intervals[symbol] = str(delta)
         except (TypeError,ValueError):
             bar_intervals[symbol] = "unknown"
-        close = pd.to_numeric(frame["close"], errors="coerce").dropna()
+        completed = frame.iloc[:-1] if len(frame) > 1 else frame
+        close = pd.to_numeric(completed["close"], errors="coerce").dropna()
         returns = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna().tail(250)
         if len(returns) >= 60:
             return_rows[symbol] = returns
