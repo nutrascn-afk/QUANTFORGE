@@ -6,13 +6,13 @@ from .specialists import (market_regime, anomaly_detection, correlation_analysis
 from .quant_research import (volatility_forecast, liquidity_proxy, pattern_recognition,
     execution_quality, black_swan_risk, portfolio_allocation, trade_review,
     derive_timeframe_frames, multi_timeframe_analysis, historical_scenario_analysis,
-    risk_throttle)
+    risk_throttle, order_flow_analysis, predictive_direction_model)
 
 class AgentPipeline:
-    """Three core stages, sixteen deterministic specialists and one on-demand Gemini reviewer."""
+    """Three core stages, seventeen deterministic specialists and one on-demand Gemini reviewer."""
     def run(self, frame, symbol, market_frames=None, news_items=None, position=None,
             open_positions=None, trade_history=None, timeframe="1h",
-            fee_rate=.001, spread_bps=2, slippage_bps=3):
+            fee_rate=.001, spread_bps=2, slippage_bps=3, order_book=None):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
             regime=market_regime(frame)
@@ -41,12 +41,16 @@ class AgentPipeline:
             liquidity=liquidity_proxy(frame)
             stages.append({"agent":"liquidity","status":liquidity["status"],"detail":liquidity.get("method",""),"result":liquidity})
             stages.append({"agent":"volatility_forecast","status":volatility["status"],"detail":volatility.get("volatility_regime","unknown"),"result":volatility})
-            order_flow={"status":"unavailable","detail":"No order-book, bid/ask or tick-trade feed is connected; no order-flow claim is made."}
-            stages.append({"agent":"order_flow","status":"unavailable","detail":order_flow["detail"],"result":order_flow})
+            order_flow=order_flow_analysis(order_book)
+            stages.append({"agent":"order_flow","status":order_flow["status"],
+                "detail":order_flow.get("note",order_flow.get("detail","")),"result":order_flow})
             macro={"status":news["status"],"risk_headlines":news.get("risk_headlines",[]),
                    "detail":"RSS headline event triage only; no licensed macro calendar or verified event feed is connected."}
             stages.append({"agent":"macro_economics","status":macro["status"],"detail":macro["detail"],"result":macro})
             stages.append({"agent":"multi_timeframe","status":multi["status"],"detail":multi.get("alignment","unknown"),"result":multi})
+            predictive=predictive_direction_model(frame)
+            stages.append({"agent":"predictive_model","status":predictive["status"],
+                "detail":predictive.get("model_direction","unknown"),"result":predictive})
             patterns=pattern_recognition(frame)
             stages.append({"agent":"pattern_recognition","status":patterns["status"],"detail":", ".join(patterns.get("patterns",[])) or "No named pattern detected","result":patterns})
             allocation=portfolio_allocation(market_frames or {symbol:frame})
