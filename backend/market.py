@@ -1,7 +1,7 @@
 import pandas as pd
 
 class MarketData:
-    """Read-only market data. Provider errors are surfaced, never replaced with fabricated prices."""
+    """Read-only public market data. Provider errors are surfaced, never fabricated."""
     def candles(self,symbol,market="crypto",timeframe="1h",limit=300):
         if not 60<=limit<=2000:raise ValueError("limit must be between 60 and 2000.")
         if market=="crypto":
@@ -14,11 +14,13 @@ class MarketData:
             return df.set_index("timestamp")
         if market in {"stock","forex","commodity","index","etf"}:
             import yfinance as yf
-            period="max" if timeframe in {"1d","1wk","1mo"} else "730d"
-            interval=timeframe if timeframe in {"1m","2m","5m","15m","30m","60m","90m","1h","1d","5d","1wk","1mo"} else "1h"
+            interval="60m" if timeframe=="1h" else timeframe
+            period="7d" if interval=="1m" else ("60d" if interval in {"2m","5m","15m","30m","60m","90m"} else "max")
             df=yf.Ticker(symbol).history(period=period,interval=interval,auto_adjust=False)
             if df.empty:raise ValueError(f"Yahoo Finance returned no candles for {symbol}.")
             df=df.rename(columns={c:str(c).lower().replace(" ","_") for c in df.columns})
             df.index=pd.to_datetime(df.index,utc=True)
-            return df[["open","high","low","close","volume"]].tail(limit)
+            required=["open","high","low","close","volume"]
+            if not set(required).issubset(df.columns):raise ValueError("Yahoo Finance response is missing OHLCV columns.")
+            return df[required].tail(limit)
         raise ValueError("market must be crypto, stock, forex, commodity, index, or etf.")
