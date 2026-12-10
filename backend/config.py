@@ -17,6 +17,11 @@ class Settings:
     spread_bps: float = float(os.getenv("SPREAD_BPS","2"))
     slippage_bps: float = float(os.getenv("SLIPPAGE_BPS","3"))
     database_path: str = os.getenv("DATABASE_PATH","quantforge.db")
+    bot_autorun: bool = os.getenv("BOT_AUTORUN","false").lower()=="true"
+    scan_interval_seconds: int = int(os.getenv("SCAN_INTERVAL_SECONDS","900"))
+    scan_symbols: tuple = tuple(s.strip() for s in os.getenv("SCAN_SYMBOLS","BTC/USD,ETH/USD,SOL/USD").split(",") if s.strip())
+    scan_market: str = os.getenv("SCAN_MARKET","crypto")
+    scan_timeframe: str = os.getenv("SCAN_TIMEFRAME","1h")
 
     def validate(self):
         if not self.paper_mode or self.live_trading_enabled:
@@ -26,6 +31,12 @@ class Settings:
         for key in ("risk_per_trade","max_exposure","max_daily_loss","max_drawdown"):
             if not 0 < getattr(self,key) < 1:
                 raise ValueError(f"{key} must be between 0 and 1.")
+        if self.scan_interval_seconds < 60:
+            raise ValueError("SCAN_INTERVAL_SECONDS must be at least 60.")
+        if not 1 <= len(self.scan_symbols) <= 20:
+            raise ValueError("SCAN_SYMBOLS must contain between 1 and 20 symbols.")
+        if self.scan_market not in {"crypto","stock","etf","forex","commodity","index"}:
+            raise ValueError("Unsupported SCAN_MARKET.")
         if min(self.fee_rate,self.spread_bps,self.slippage_bps) < 0:
             raise ValueError("Trading costs cannot be negative.")
 
