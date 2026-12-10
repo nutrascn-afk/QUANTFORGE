@@ -58,7 +58,7 @@ class AgentPipeline:
             black_swan=black_swan_risk(anomaly,news)
             stages.append({"agent":"black_swan","status":black_swan["status"],"detail":black_swan["level"],"result":black_swan})
             risk=risk_throttle(volatility,anomaly,black_swan)
-            stages.append({"agent":"risk_throttle","status":risk["status"],"detail":risk["reason"],"result":risk})
+            stages[2]["detail"]="Hard broker limits plus volatility/event risk throttle: "+risk["reason"]
             stages.append({"agent":"ai_decision_support","status":"configured_on_demand","detail":"Gemini is called only when requested; no AI request is sent on every scan."})
             gate_reasons=[]
             if anomaly.get("anomaly"):gate_reasons.append("Abnormal return/volume detected; new entries blocked.")
