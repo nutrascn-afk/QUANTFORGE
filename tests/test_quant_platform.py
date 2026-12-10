@@ -131,3 +131,20 @@ def test_order_flow_analysis_uses_real_book_or_reports_unavailable():
     assert result["status"]=="complete"
     assert result["spread_bps"]>0
     assert -1<=result["depth_imbalance"]<=1
+
+
+def test_portfolio_stress_test_models_shocks_and_costs():
+    from backend.quant_research import portfolio_stress_test
+    position=type("PositionStub",(),{"symbol":"BTC/USD","entry":100.0,"quantity":2.0,"side":"long"})()
+    result=portfolio_stress_test([position],{"BTC/USD":110.0},fee_rate=.001,transaction_cost_bps=5)
+    assert result["status"]=="indicative_stress_test"
+    assert result["gross_exposure"]==220.0
+    assert result["scenarios"][0]["estimated_net_pnl"]<result["scenarios"][-1]["estimated_net_pnl"]
+
+
+def test_monte_carlo_reports_drawdown_and_ruin_sensitivity():
+    from backend.quant_research import monte_carlo_trade_paths
+    trades=[{"pnl":float(i%5-3)} for i in range(60)]
+    result=monte_carlo_trade_paths(trades,simulations=200)
+    assert "probability_below_50pct_initial" in result
+    assert 0<=result["probability_below_50pct_initial"]<=1
