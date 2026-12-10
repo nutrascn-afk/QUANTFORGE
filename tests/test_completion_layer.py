@@ -114,3 +114,13 @@ def test_daily_loss_lock_resets_at_next_utc_day_but_drawdown_lock_does_not():
     broker.lock_reason = "Maximum drawdown reached."
     broker._check_limits()
     assert broker.lock_reason == "Maximum drawdown reached."
+
+
+def test_99_percent_var_requires_250_aligned_observations():
+    from backend.risk_engine import portfolio_risk_report
+    frame = make_frame(320)
+    position = {"symbol": "A", "side": "long", "quantity": 1, "entry": 100}
+    result = portfolio_risk_report([position], {"A": 100}, {"A": frame}, 10000, 10000)
+    assert result["observations"] >= 250
+    assert result["historical_var_99"] is not None
+    assert result["historical_es_99"] is not None
