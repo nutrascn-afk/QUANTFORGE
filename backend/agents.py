@@ -38,7 +38,6 @@ class AgentPipeline:
                     gate_reasons.append(f"High correlation ({pair['correlation']}) with existing position {other}.")
             gate={"allowed":not gate_reasons,"reasons":gate_reasons,
                   "detail":"Specialist safety gate passed." if not gate_reasons else "Specialist safety gate blocked this entry."}
-            stages.append({"agent":"specialist_entry_gate","status":"complete","detail":gate["detail"],"result":gate})
             return {"symbol":symbol,"signals":[s.__dict__ for s in signals],
                     "selected_signal":selected.__dict__ if selected else None,"pipeline":stages,
                     "specialist_gate":gate,
