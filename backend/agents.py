@@ -29,12 +29,13 @@ def route_strategy_signals(signals,regime):
 
 class AgentPipeline:
     """Core risk stages, strategy routing and deterministic quantitative specialists."""
-    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None,initial_balance=10000.0):
+    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None,initial_balance=10000.0,market="crypto"):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
             analysis_frame=frame.iloc[:-1] if len(frame)>1 else frame
             closed_market_frames={name:(value.iloc[:-1] if len(value)>1 else value) for name,value in (market_frames or {symbol:frame}).items()}
             signals=generate_all_signals(frame,symbol)
+            for signal in signals: signal.market=market
             regime=market_regime(analysis_frame)
             selected,router=route_strategy_signals(signals,regime)
             stages.append({"agent":"strategy_ensemble","status":"complete","detail":f"{len(signals)} candidate signals; router: {router['mode']}"})
