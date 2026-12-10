@@ -53,7 +53,7 @@ Los candidatos solo se marcan como **elegibles para revisión humana** si supera
 Para activarlo:
 1. Crea una clave de Gemini API en [Google AI Studio](https://aistudio.google.com/apikey).
 2. En Render → servicio `quantforge-api` → Environment, añade `GEMINI_API_KEY` con tu primera clave. No la publiques ni la compartas por chat.
-3. Opcionalmente añade `GEMINI_API_KEY_2` con una segunda clave. QUANTFORGE alterna las claves entre peticiones y cambia a la otra si recibe errores de cuota, autenticación, servidor o red; cada clave se intenta como máximo una vez por petición. Los errores de solicitud (por ejemplo, modelo o formato incorrecto) no provocan rotación. Si ambas claves comparten el mismo proyecto/cuota de Google, la segunda no duplica necesariamente el límite disponible.
+3. Opcionalmente añade `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3` y `GEMINI_API_KEY_4` para un máximo de cuatro claves. QUANTFORGE las rota entre peticiones y hace failover acotado ante errores de cuota, autenticación, servidor o red. Cada clave se intenta como máximo una vez por petición. Las claves del mismo proyecto de Google comparten cuota; las claves no multiplican límites por sí solas.
 4. Opcionalmente configura `GEMINI_MODEL` (por defecto `gemini-3.1-flash-lite`) y `AI_DAILY_REVIEW_ENABLED=true`.
 5. Guarda los cambios y espera al redeploy. El endpoint autenticado `/api/ai/keys` muestra el número de claves configuradas y estadísticas agregadas, nunca sus valores. En el dashboard aparecerá el panel **QUANTFORGE AI**.
 
@@ -86,7 +86,7 @@ QUANTFORGE's scan pipeline now includes the core validation, strategy ensemble a
 - **Correlation Analysis:** calculates recent return correlations across the configured scan watchlist.
 - **News Analysis:** screens configured RSS headlines for macro/event risk terms. It is keyword triage, not verified event-impact analysis.
 - **Sentiment Analysis:** calculates a transparent lexicon-based headline sentiment score; coverage and bias depend on RSS feeds.
-- **Position Supervisor:** flags adverse EMA alignment or an opposing signal for human review. It does not close positions automatically; existing broker stop-loss/take-profit behavior is unchanged.
+- **Position Supervisor:** may close a paper position early only when adverse EMA alignment and an opposite strategy signal are both present. Hard stop-loss/take-profit checks are evaluated first.
 - **Gemini Decision Support:** on-demand second opinion for the latest candidate paper signals. It is advisory only and cannot authorize trades, bypass broker risk checks, alter risk limits, or activate strategies.
 
 The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist results and logs them with the signal event. Gemini review is available through `POST /api/ai/decision-support` and the dashboard button after a scan. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
@@ -111,3 +111,6 @@ The authenticated research endpoints and dashboard lab provide:
 - Equal-weight historical portfolio VaR/CVaR and timestamp-aligned correlations.
 
 These tools are diagnostics, not predictive guarantees. Walk-forward and ML metrics can be unstable and can degrade out of sample. Monte Carlo assumes historical trade P/L is representative of future outcomes. Stress tests simplify execution, liquidity, correlations, gaps and margin. Portfolio VaR is a per-bar historical estimate, not annualized. None of these research results change the strategy, capital allocation, risk settings or open positions automatically.
+
+
+The **Gemini Committee** is an on-demand four-request workflow: three analytical roles (technical, portfolio risk and adversarial review) plus one synthesis request. It uses the configured Gemini model through the key pool; it is not three independent AI providers. It may consume four model requests per review, returns advisory findings only, and cannot authorize or execute orders.
