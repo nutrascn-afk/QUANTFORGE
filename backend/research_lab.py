@@ -108,3 +108,22 @@ def stress_test_positions(positions,shocks=(-.20,-.10,-.05,.05,.10,.20)):
         scenarios.append({"underlying_shock_pct":round(float(shock)*100,2),"estimated_pnl":round(pnl,2)})
     return {"status":"scenario_only","scenarios":scenarios,
         "note":"Parallel price shocks against entry notional; excludes correlations, gaps, liquidity, margin calls and changing volatility."}
+
+
+def portfolio_risk_metrics(frames):
+    returns={}
+    for symbol,frame in (frames or {}).items():
+        close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+        if len(close)>=31:returns[symbol]=close.pct_change().dropna().tail(100)
+    if len(returns)<2:return {"status":"insufficient_data","assets":len(returns)}
+    aligned=pd.concat({k:v.rename(k) for k,v in returns.items()},axis=1,join="inner").dropna()
+    if len(aligned)<30:return {"status":"insufficient_aligned_data","aligned_observations":len(aligned)}
+    portfolio=aligned.mean(axis=1)
+    var=float(portfolio.quantile(.05));tail=portfolio[portfolio<=var]
+    return {"status":"complete","assets":list(aligned.columns),"observations":len(aligned),
+        "equal_weight_return_per_bar_pct":round(float(portfolio.mean())*100,5),
+        "equal_weight_volatility_per_bar_pct":round(float(portfolio.std(ddof=1))*100,5),
+        "historical_var_95_per_bar_pct":round(var*100,5),
+        "historical_cvar_95_per_bar_pct":round(float(tail.mean())*100,5) if len(tail) else None,
+        "correlation":{a:{b:round(float(aligned[a].corr(aligned[b])),3) for b in aligned.columns} for a in aligned.columns},
+        "note":"Equal-weight historical return proxy; not annualized and not a forecast of portfolio loss."}
