@@ -86,10 +86,58 @@ async def daily_ai_review_loop():
             store.log("ai_daily_review_error",{"error":str(exc)})
         await asyncio.sleep(60)
 
+AUTO_SCAN_UNIVERSE = {
+    "crypto": ("BTC/USD","ETH/USD","SOL/USD","BNB/USD","XRP/USD","ADA/USD","DOGE/USD","AVAX/USD","LINK/USD","LTC/USD"),
+    "forex": ("EURUSD=X","GBPUSD=X","USDJPY=X","AUDUSD=X","USDCAD=X","USDCHF=X","NZDUSD=X","EURGBP=X","EURJPY=X","GBPJPY=X"),
+    "stock": ("AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","JPM","NFLX","AMD"),
+    "etf": ("SPY","QQQ","IWM","DIA","VTI","VOO","EFA","GLD","TLT","XLF"),
+    "commodity": ("GC=F","SI=F","CL=F","NG=F","HG=F","ZC=F","ZW=F","KC=F"),
+    "index": ("^GSPC","^DJI","^IXIC","^RUT","^FTSE","^GDAXI","^FCHI","^N225"),
+}
+
+def automatic_scan_universe():
+    """Return every configured market watchlist, retaining custom symbols as additions."""
+    universe={market:list(symbols) for market,symbols in AUTO_SCAN_UNIVERSE.items()}
+    if settings.scan_market in universe:
+        universe[settings.scan_market]=list(dict.fromkeys(
+            [*universe[settings.scan_market],*settings.scan_symbols]
+        ))
+    return universe
+
+def scan_all_markets():
+    """Run one complete paper scan across all six market categories."""
+    timeframe=settings.scan_timeframe
+    market_summaries=[]
+    for market,symbols in automatic_scan_universe().items():
+        try:
+            result=scan(symbols,market,timeframe)
+            rows=result.get("results",[])
+            market_summaries.append({
+                "market":market,
+                "requested":len(symbols),
+                "scanned":len(rows),
+                "errors":sum(1 for row in rows if row.get("status")=="error"),
+            })
+        except Exception as exc:
+            market_summaries.append({
+                "market":market,"requested":len(symbols),"scanned":0,"errors":len(symbols),
+                "error":str(exc),
+            })
+            store.log("auto_scan_market_error",{"market":market,"error":str(exc)})
+    summary={
+        "timeframe":timeframe,
+        "markets":market_summaries,
+        "total_requested":sum(item["requested"] for item in market_summaries),
+        "total_scanned":sum(item["scanned"] for item in market_summaries),
+        "total_errors":sum(item["errors"] for item in market_summaries),
+    }
+    store.log("auto_scan_cycle",summary)
+    return summary
+
 async def auto_scan_loop():
     while True:
         try:
-            await asyncio.to_thread(scan,list(settings.scan_symbols),settings.scan_market,settings.scan_timeframe)
+            await asyncio.to_thread(scan_all_markets)
         except Exception as exc:
             store.log("auto_scan_error",{"error":str(exc)})
         await asyncio.sleep(settings.scan_interval_seconds)
@@ -198,7 +246,12 @@ def portfolio_valuation():
         "open_positions":enriched,"updated_at":datetime.now(timezone.utc).isoformat()}
 
 @app.get("/api/autorun")
-def autorun_status():return {"enabled":settings.bot_autorun,"interval_seconds":settings.scan_interval_seconds,"symbols":settings.scan_symbols,"market":settings.scan_market,"timeframe":settings.scan_timeframe}
+def autorun_status():
+ universe=automatic_scan_universe()
+ return {"enabled":settings.bot_autorun,"interval_seconds":settings.scan_interval_seconds,
+         "symbols":settings.scan_symbols,"market":settings.scan_market,"timeframe":settings.scan_timeframe,
+         "scan_scope":"all_markets","markets":{market:symbols for market,symbols in universe.items()},
+         "total_symbols":sum(len(symbols) for symbols in universe.values())}
 
 @app.get("/api/events")
 def events(limit:int=50):return store.recent(max(1,min(limit,200)))
