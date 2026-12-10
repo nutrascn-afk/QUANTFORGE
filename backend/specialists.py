@@ -21,7 +21,7 @@ def market_regime(frame):
     if len(close)<55:return {"status":"insufficient_data","regime":"unknown","confidence":0.0,"detail":"At least 55 closes required."}
     fast=close.ewm(span=20,adjust=False).mean()
     slow=close.ewm(span=50,adjust=False).mean()
-    atr=(pd.to_numeric(frame["high"])-pd.to_numeric(frame["low"])).rolling(14).mean().iloc[-1]
+    atr=(pd.to_numeric(data["high"])-pd.to_numeric(data["low"])).rolling(14).mean().iloc[-1]
     gap=(_finite(fast.iloc[-1])- _finite(slow.iloc[-1]))/max(_finite(atr),1e-12)
     slope=(_finite(slow.iloc[-1])-_finite(slow.iloc[-6]))/max(_finite(atr),1e-12)
     if gap>0.35 and slope>0.08: regime="bullish"
