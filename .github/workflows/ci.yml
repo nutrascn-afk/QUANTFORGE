@@ -1,4 +1,4 @@
-name: QUANTFORGE CI - final verified release
+name: QUANTFORGE CI - final audited build
 on:
   push:
     branches: [main]
