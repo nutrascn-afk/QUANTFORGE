@@ -323,7 +323,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
     else:
      item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
-     if item["paper_execution"].get("opened"):
+    if item["paper_execution"].get("opened"):
       try:notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
       except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
    if closed and closed.get("closed"):
