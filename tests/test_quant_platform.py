@@ -49,6 +49,11 @@ def test_risk_throttle_never_increases_base_risk_and_blocks_anomaly():
     assert risk_throttle({"volatility_regime":"expanding"})["risk_multiplier"]==.5
     assert risk_throttle({"volatility_regime":"expanding","recent_to_baseline_ratio":1.8})["risk_multiplier"]==.25
     assert risk_throttle({},{"anomaly":True})["risk_multiplier"]==0
+    three_losses=[{"pnl":-1},{"pnl":-2},{"pnl":-3}]
+    five_losses=three_losses+[{"pnl":-4},{"pnl":-5}]
+    assert risk_throttle({},trade_history=three_losses)["risk_multiplier"]==.5
+    blocked=risk_throttle({},trade_history=five_losses)
+    assert blocked["risk_multiplier"]==0 and blocked["status"]=="blocked"
 
 
 def test_derived_timeframes_use_real_ohlcv_resampling():
