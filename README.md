@@ -118,7 +118,7 @@ The same lab includes research-only candidate analysis for 20-bar momentum, OLS 
 The dashboard's Paper Execution Simulator estimates market/limit fills, participation-capped partial quantities, top-of-book spread when available, volatility/range-based slippage and market impact, and fees. It records estimates for audit but never submits or queues an order. OHLCV cannot model queue position, hidden liquidity, routing, or guaranteed fills.
 - Stock/ETF fundamentals are available on demand from a cached Yahoo Finance public company profile (24-hour cache). Coverage varies by ticker and fields may be stale or missing; they are not used to authorize or size trades.
 
-The predictive logistic model now uses chronological train/calibration/test partitions, Platt calibration, reliability bins, Brier score, a simple momentum benchmark, and feature Population Stability Index drift diagnostics. Calibrated probabilities are still experimental and can decay when market regimes change.
+The predictive logistic model now uses chronological train/calibration/test partitions, Platt calibration, reliability bins, Brier score, a simple momentum benchmark, and feature Population Stability Index drift diagnostics. Calibrated probabilities are still experimental and can decay when market regimes change. A separate directional ensemble weights the calibrated logistic and momentum votes by positive out-of-sample skill; its score is explicitly not a probability and is not connected to execution.
 
 ## Operations, market data and persistence
 
