@@ -3,7 +3,7 @@ from .indicators import validate_ohlcv,ema,rsi,atr
 
 def run_backtest(frame,initial_balance=10000,fee_rate=.001,spread_bps=2,slippage_bps=3,risk_fraction=.005,
                  fast_period=20,slow_period=50,rsi_long_min=45,rsi_long_max=72,
-                 rsi_short_min=28,rsi_short_max=55,stop_atr=2.0,reward_r=3.0,start_index=60):
+                 rsi_short_min=28,rsi_short_max=55,stop_atr=2.0,reward_r=3.0,start_index=2):
     data=validate_ohlcv(frame); close=data.close
     fast,slow=ema(close,int(fast_period)),ema(close,int(slow_period))
     mom,vol=rsi(close),atr(data)
