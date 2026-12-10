@@ -199,3 +199,15 @@ def test_fred_macro_parser_returns_latest_observation_and_change():
     assert result["previous_value"] == 3.75
     assert result["change"] == 0.05
     assert result["unit"] == "%"
+
+
+def test_fundamentals_normalizer_reports_available_fields_and_missing_values():
+    from backend.fundamentals import normalize_fundamentals
+    result = normalize_fundamentals("AAPL", {
+        "longName": "Apple Inc.", "sector": "Technology", "currency": "USD",
+        "marketCap": 1000, "trailingPE": 25.0, "profitMargins": 0.2,
+    })
+    assert result["status"] == "partial"
+    assert result["company"] == "Apple Inc."
+    assert result["metrics"]["market_cap"] == 1000
+    assert result["metrics"]["forward_pe"] is None
