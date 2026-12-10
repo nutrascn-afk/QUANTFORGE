@@ -24,6 +24,9 @@ class Settings:
     scan_timeframe: str = os.getenv("SCAN_TIMEFRAME","1h")
     cors_origins: tuple = tuple(s.strip() for s in os.getenv("CORS_ORIGINS","https://nutrascn-afk.github.io,http://localhost:8000,http://127.0.0.1:8000").split(",") if s.strip())
     api_access_token: str = os.getenv("API_ACCESS_TOKEN","")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY","")
+    gemini_model: str = os.getenv("GEMINI_MODEL","gemini-3.1-flash-lite")
+    ai_daily_review_enabled: bool = os.getenv("AI_DAILY_REVIEW_ENABLED","true").lower()=="true"
 
     def validate(self):
         if os.getenv("RENDER","").lower()=="true" and len(self.api_access_token) < 32:

@@ -3,6 +3,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager,suppress
 from threading import RLock
 import hmac
+from datetime import datetime,timezone
 from fastapi import FastAPI,HTTPException,Query,Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
@@ -16,7 +17,7 @@ from .agents import AgentPipeline
 from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
-from .ai import advise
+from .ai import advise,daily_review
 from .telegram import notify
 
 settings.validate()
@@ -24,6 +25,26 @@ store=Store(settings.database_path);market_data=MarketData();pipeline=AgentPipel
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 broker_lock=RLock()
+
+async def run_daily_ai_review():
+    summary=store.daily_review_summary()
+    report=await daily_review(summary,settings.gemini_api_key,settings.gemini_model)
+    store.log("ai_daily_review",report)
+    return report
+
+async def daily_ai_review_loop():
+    while True:
+        try:
+            now=datetime.now(timezone.utc)
+            last=store.last_daily_review()
+            last_date=(last or {}).get("ts","")[:10]
+            if (settings.ai_daily_review_enabled and settings.gemini_api_key
+                    and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()
+                    and store.daily_review_summary().get("closed_trades",0)>0):
+                await run_daily_ai_review()
+        except Exception as exc:
+            store.log("ai_daily_review_error",{"error":str(exc)})
+        await asyncio.sleep(60)
 
 async def auto_scan_loop():
     while True:
@@ -35,12 +56,15 @@ async def auto_scan_loop():
 
 @asynccontextmanager
 async def lifespan(app):
-    task=asyncio.create_task(auto_scan_loop()) if settings.bot_autorun else None
+    tasks=[]
+    if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
+    if settings.ai_daily_review_enabled and settings.gemini_api_key:
+        tasks.append(asyncio.create_task(daily_ai_review_loop()))
     try:
         yield
     finally:
-        if task:
-            task.cancel()
+        for task in tasks:task.cancel()
+        for task in tasks:
             with suppress(asyncio.CancelledError):
                 await task
 app=FastAPI(title="QUANTFORGE",version="1.2.0",lifespan=lifespan)
@@ -93,6 +117,26 @@ def memory():return {"patterns":store.pattern_memory(),"note":"Historical paper-
 
 @app.post("/api/advice")
 async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
+
+@app.get("/api/ai/review")
+def ai_review_status():
+    return {"enabled":settings.ai_daily_review_enabled,"configured":bool(settings.gemini_api_key),
+            "model":settings.gemini_model,"schedule":"Daily at 23:55 UTC",
+            "last_review":store.last_daily_review(),"trade_summary":store.daily_review_summary(limit=100)}
+
+@app.post("/api/ai/review")
+async def ai_review_now():
+    if not settings.gemini_api_key:
+        raise HTTPException(503,"Configure GEMINI_API_KEY in the hosting environment to enable Gemini analysis.")
+    last=store.last_daily_review()
+    if last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
+        return last
+    if store.daily_review_summary().get("closed_trades",0)==0:
+        raise HTTPException(409,"No completed paper trades are available for analysis yet.")
+    try:return await run_daily_ai_review()
+    except Exception as exc:
+        store.log("ai_daily_review_error",{"error":str(exc)})
+        raise HTTPException(502,"Daily AI review failed. Check service logs and Gemini API quota.")
 
 @app.get("/api/market")
 def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int=300):
