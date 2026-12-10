@@ -1,4 +1,4 @@
-name: QUANTFORGE CI - final multi-market verification
+name: QUANTFORGE CI - final autonomous paper verification
 on:
   push:
     branches: [main]
