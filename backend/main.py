@@ -71,6 +71,10 @@ def home():
 @app.get("/api/health")
 def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
 
+@app.get("/api/config")
+def public_config():
+ return {"risk_per_trade":settings.risk_per_trade,"max_exposure":settings.max_exposure,"max_daily_loss":settings.max_daily_loss,"max_drawdown":settings.max_drawdown,"paper_mode":settings.paper_mode,"live_trading_enabled":settings.live_trading_enabled}
+
 @app.get("/api/state")
 def state():
  with broker_lock:return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
