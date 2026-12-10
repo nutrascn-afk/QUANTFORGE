@@ -117,7 +117,10 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
       try:
        notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
       except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
-   if closed and closed.get("closed"):store.log("trade",closed)
+   if closed and closed.get("closed"):
+    store.log("trade",closed)
+    try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | {closed['reason']} | P/L {closed['pnl']:.2f}")
+    except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
@@ -142,5 +145,8 @@ def resume():
 def close(symbol:str,price:float):
  with broker_lock:
   result=broker.close(symbol,price)
-  if result.get("closed"):store.log("trade",result)
+  if result.get("closed"):
+   store.log("trade",result)
+   try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
+   except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
   return result
