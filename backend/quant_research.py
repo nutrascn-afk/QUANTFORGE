@@ -397,14 +397,15 @@ def portfolio_stress_test(positions, marks=None, shocks=(-.20,-.10,-.05,.05,.10,
         side=p.side if hasattr(p,"side") else p.get("side")
         direction=1 if side=="long" else -1
         mark=_num(marks.get(symbol,entry),entry)
+        entry_fee=_num(p.entry_fee if hasattr(p,"entry_fee") else p.get("entry_fee",0))
         gross_exposure+=abs(mark*quantity)
-        normalized.append((symbol,entry,quantity,direction,mark))
+        normalized.append((symbol,entry,quantity,direction,mark,entry_fee))
     for shock in shocks:
         pnl=0.0
-        for symbol,entry,quantity,direction,mark in normalized:
+        for symbol,entry,quantity,direction,mark,entry_fee in normalized:
             shocked=mark*(1+float(shock))
             exit_price=shocked*(1-cost if direction==1 else 1+cost)
-            pnl+=(exit_price-entry)*quantity*direction-abs(exit_price*quantity)*fee
+            pnl+=(exit_price-entry)*quantity*direction-entry_fee-abs(exit_price*quantity)*fee
         scenarios.append({"shock_pct":round(float(shock)*100,2),"estimated_net_pnl":round(pnl,2),
                           "note":"Instant parallel price shock; ignores correlations, gaps, liquidity and forced liquidation."})
     return {"status":"indicative_stress_test","position_count":len(normalized),
