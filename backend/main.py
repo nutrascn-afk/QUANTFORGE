@@ -372,8 +372,10 @@ def research_macro():
 
 @app.get("/api/research/strategies")
 def research_strategies():
-    markets={symbol:item.get("market","unknown") for symbol,item in latest_research.items()}
-    return strategy_lab_report(dict(latest_research_frames),markets,max_pairs=20,fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps)
+    with research_lock:
+        frames=dict(latest_research_frames)
+        markets={symbol:item.get("market","unknown") for symbol,item in latest_research.items()}
+    return strategy_lab_report(frames,markets,max_pairs=20,fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps)
 
 @app.post("/api/research/execution-sim")
 def execution_simulation(req:ExecutionSimulationRequest):
