@@ -290,8 +290,13 @@ def operations_status():
     return {"as_of":datetime.now(timezone.utc).isoformat(),
         "paper_only":settings.paper_mode and not settings.live_trading_enabled,
         "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds,
-        "last_scan_cycle":last_auto_scan_cycle,"markets_configured":len(universe),
-        "symbols_configured":sum(len(v) for v in universe.values()),
+        "last_scan_cycle":last_auto_scan_cycle,
+        "scan_age_seconds":max(0.0,(datetime.now(timezone.utc)-datetime.fromisoformat(last_auto_scan_cycle["ts"].replace("Z","+00:00"))).total_seconds()) if last_auto_scan_cycle and last_auto_scan_cycle.get("ts") else None,
+        "markets_configured":len(universe),"symbols_configured":sum(len(v) for v in universe.values()),
+        "market_coverage":(last_auto_scan_cycle or {}).get("markets",[]),
+        "data_quality":{"symbols_reporting":len(latest_research),
+            "latest_data":[{"symbol":item.get("symbol"),"market":item.get("market"),
+                "data_as_of":item.get("data_as_of")} for item in list(latest_research.values())[-60:] ]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
         "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
         "recent_errors":errors[:20],
@@ -497,8 +502,12 @@ async def ai_review_now():
 def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int=300):
  try:
   frame=market_data.candles(symbol,market,timeframe,limit)
-  return {"symbol":symbol,"market":market,"timeframe":timeframe,"candles":[
-   {"time":str(i),"open":float(r.open),"high":float(r.high),"low":float(r.low),"close":float(r.close),"volume":float(r.volume)}
+  last_ts=frame.index[-1]
+  if getattr(last_ts,"tzinfo",None) is None:last_ts=last_ts.replace(tzinfo=timezone.utc)
+  age=max(0.0,(datetime.now(timezone.utc)-last_ts.to_pydatetime()).total_seconds())
+  return {"symbol":symbol,"market":market,"timeframe":timeframe,
+   "data_as_of":last_ts.isoformat(),"data_age_seconds":round(age,1),"candle_count":len(frame),
+   "candles":[{"time":str(i),"open":float(r.open),"high":float(r.high),"low":float(r.low),"close":float(r.close),"volume":float(r.volume)}
    for i,r in frame.iterrows()]}
  except Exception as exc:raise HTTPException(502,f"Market data unavailable: {exc}")
 
@@ -541,7 +550,9 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
     agent_last_runs[stage["agent"]]={"status":stage.get("status"),"detail":stage.get("detail"),
         "ts":datetime.now(timezone.utc).isoformat()}
    latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
-       "ts":datetime.now(timezone.utc).isoformat(),"selected_signal":analysis.get("selected_signal"),
+       "ts":datetime.now(timezone.utc).isoformat(),
+       "data_as_of":frame.index[-2].isoformat() if len(frame)>1 else frame.index[-1].isoformat(),
+       "selected_signal":analysis.get("selected_signal"),
        "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
        "gate":analysis.get("specialist_gate",{})}
    latest_research_frames[symbol]=frame
