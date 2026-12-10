@@ -12,6 +12,7 @@ def test_round_robin_order_rotates_starting_key():
 
 def test_quota_error_fails_over_to_second_key(monkeypatch):
     calls=[]
+    monkeypatch.setattr("backend.gemini_client._next_key",0)
     class Response:
         def __init__(self,status): self.status_code=status
         def raise_for_status(self):
@@ -33,6 +34,7 @@ def test_quota_error_fails_over_to_second_key(monkeypatch):
 
 def test_bad_request_does_not_retry_other_key(monkeypatch):
     calls=[]
+    monkeypatch.setattr("backend.gemini_client._next_key",0)
     class Response:
         def raise_for_status(self):
             request=httpx.Request("POST","https://example.test")
