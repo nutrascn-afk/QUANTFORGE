@@ -52,8 +52,12 @@ def test_autorun_configuration_endpoint():
 def test_remote_api_requires_bearer_token(monkeypatch):
     import backend.main as main
     token="qf-test-token-123456789012345678901234"
-    monkeypatch.setattr(main.settings,"api_access_token",token)
-    denied=request("GET","/api/state")
-    allowed=request("GET","/api/state",headers={"Authorization":"Bearer "+token})
-    assert denied.status_code==401
-    assert allowed.status_code==200
+    original=main.settings.api_access_token
+    object.__setattr__(main.settings,"api_access_token",token)
+    try:
+        denied=request("GET","/api/state")
+        allowed=request("GET","/api/state",headers={"Authorization":"Bearer "+token})
+        assert denied.status_code==401
+        assert allowed.status_code==200
+    finally:
+        object.__setattr__(main.settings,"api_access_token",original)
