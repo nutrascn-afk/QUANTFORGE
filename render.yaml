@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: quantforge-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PAPER_MODE
+        value: "true"
+      - key: LIVE_TRADING_ENABLED
+        value: "false"
+      - key: BOT_AUTORUN
+        value: "false"
+      - key: DATABASE_PATH
+        value: /tmp/quantforge.db
+      - key: CORS_ORIGINS
+        value: https://nutrascn-afk.github.io
+      - key: API_ACCESS_TOKEN
+        sync: false
