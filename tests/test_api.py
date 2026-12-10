@@ -42,3 +42,9 @@ def test_scan_accepts_market_and_symbol_query_parameters(monkeypatch):
     assert response.status_code==200
     assert response.json()["results"][0]["symbol"]=="SPY"
     assert response.json()["results"][0]["status"]=="ok"
+
+def test_autorun_configuration_endpoint():
+    response=request("GET","/api/autorun")
+    assert response.status_code==200
+    body=response.json()
+    assert "enabled" in body and body["interval_seconds"]>=60
