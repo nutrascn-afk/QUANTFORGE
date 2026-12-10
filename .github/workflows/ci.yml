@@ -26,14 +26,12 @@ jobs:
         with:
           node-version: "20"
       - run: node --check frontend/app.js
-      - name: Verify Pages static bundle
+      - name: Verify web dashboard bundle
         run: |
-          mkdir -p /tmp/qf-pages
-          cp frontend/index.html frontend/app.js frontend/style.css frontend/config.js /tmp/qf-pages/
-          sed -i 's|/static/style.css|./style.css|g; s|/static/config.js|./config.js|g; s|/static/app.js|./app.js|g' /tmp/qf-pages/index.html
-          test -s /tmp/qf-pages/index.html
-          test -s /tmp/qf-pages/app.js
-          ! grep -q 'src="/static/' /tmp/qf-pages/index.html
+          test -s frontend/index.html
+          test -s frontend/app.js
+          grep -q 'stylesheet" href="/static/style.css' frontend/index.html
+          grep -q 'src="/static/app.js' frontend/index.html
       - run: python -m compileall -q backend telegram_bot scripts
       - if: matrix.python-version == '3.12'
         run: docker build -t quantforge:ci .
