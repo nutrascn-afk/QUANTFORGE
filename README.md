@@ -34,7 +34,7 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 - Límite de exposición, pérdida diaria y drawdown.
 - Comisión, spread y deslizamiento configurables.
 - Stops/objetivos simulados y bloqueo de nuevas entradas al alcanzar los límites.
-- El broker y las posiciones en memoria se reinician al reiniciar el proceso. SQLite conserva un registro de eventos, señales y backtests; no persiste el estado del broker todavía.
+- El broker y las posiciones en memoria se reinician al reiniciar el proceso. SQLite conserva señales, eventos, backtests y resultados de operaciones cerradas agrupados por estrategia/símbolo; el estado de posiciones abiertas del broker se reinicia al reiniciar el proceso.
 
 ## IA, noticias y Telegram
 - Sin IA externa: explicación determinista local disponible.
@@ -43,10 +43,10 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 - Telegram opcional: configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`; inicia el controlador en otra terminal con `python -m telegram_bot.control`. Comandos: `/status`, `/positions`, `/pause`, `/resume`, `/help`.
 
 ## Docker
-\`\`\`bash
+```bash
  docker build -t quantforge .
  docker run --rm -p 8000:8000 -v quantforge-data:/data quantforge
-\`\`\`
+```
 
 ## API principal
 - `GET /api/health`, `/api/state`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
@@ -59,7 +59,7 @@ El escaneo se inicia manualmente desde el dashboard o la API; no hay ejecución 
 ```bash
 python -m pytest -q
 ```
-GitHub Actions ejecuta pruebas unitarias en Python 3.11 y 3.12. Los tests usan series sintéticas reproducibles para validar indicadores, sizing, contabilidad simulada, backtest determinista y bloqueo del modo real. Las llamadas a proveedores reales no se ejecutan en CI porque su disponibilidad/rate limits no son deterministas.
+GitHub Actions ejecuta pruebas unitarias en Python 3.11 y 3.12 con series sintéticas reproducibles. También intenta un smoke-test no bloqueante contra Binance y Yahoo Finance para validar velas públicas reales; puede fallar temporalmente por límites, red o disponibilidad del proveedor sin invalidar las pruebas unitarias.
 
 ## Límites importantes
 No es HFT ni software de producción, no garantiza cobertura universal, datos en tiempo real ni rentabilidad. El backtest actual es una simulación simplificada (principalmente posiciones largas y ejecución al cierre de vela), no modela profundidad, financiación, liquidaciones ni todos los gaps intrabar. Evalúa fuera de muestra y con costes conservadores antes de extraer conclusiones. Nunca conectes órdenes reales.
