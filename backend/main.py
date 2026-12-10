@@ -281,7 +281,7 @@ def multi_timeframe(req:MultiTimeframeRequest):
 @app.get("/api/performance/analytics")
 def performance_analytics():
  with broker_lock:trades=list(broker.trades)
- return trade_review(trades)
+ return trade_review(trades,settings.initial_balance)
 
 @app.post("/api/portfolio/allocation")
 def portfolio_allocation_preview(req:AllocationRequest):
@@ -328,7 +328,8 @@ def agent_status():
   {"id":"trade_review","name":"Trade Review","status":"active","mode":"automatic"},
   {"id":"multi_timeframe","name":"Multi-Timeframe Analysis","status":"active","mode":"on_demand"},
   {"id":"gemini_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand"},
-  {"id":"order_flow","name":"Order Flow","status":"unavailable","mode":"requires_trade_tape_or_order_book"}
+  {"id":"order_flow","name":"Order Flow","status":"unavailable","mode":"requires_trade_tape_or_order_book"},
+  {"id":"macro_economics","name":"Macro Economics","status":"unavailable","mode":"requires_economic_calendar_and_fundamental_feed"}
  ]
  return {"total":len(agents),"active":sum(a["status"]=="active" for a in agents),"agents":agents,
          "safety":"paper-only; proxy and advisory agents never override broker risk controls"}
@@ -418,7 +419,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
-   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions,closed_trades=broker.trades[-200:],execution_costs={"fee_rate":settings.fee_rate,"spread_bps":settings.spread_bps,"slippage_bps":settings.slippage_bps})
+   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions,closed_trades=broker.trades[-200:],execution_costs={"fee_rate":settings.fee_rate,"spread_bps":settings.spread_bps,"slippage_bps":settings.slippage_bps},initial_balance=broker.initial_balance)
    # Hard stop/target first; the supervisor may close a paper position only on dual confirmation.
    if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    else:closed=None
