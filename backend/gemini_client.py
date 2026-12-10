@@ -36,7 +36,7 @@ async def generate_content(model, prompt, generation_config, api_keys):
     global _next_key
     keys = unique_keys(api_keys)
     if not keys:
-        raise GeminiPoolError("Set GEMINI_API_KEY or GEMINI_API_KEY_2 in the environment.")
+        raise GeminiPoolError("Set GEMINI_API_KEY (or GEMINI_API_KEY_2 through GEMINI_API_KEY_4) in the environment.")
     with _lock:
         start = _next_key % len(keys)
         _next_key = (_next_key + 1) % len(keys)
