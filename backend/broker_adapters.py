@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+from urllib.parse import quote
 from typing import Any
 
 import httpx
@@ -64,7 +65,7 @@ class AlpacaPaperAdapter:
     def order(self, order_id: str):
         if not str(order_id).strip():
             raise ValueError("order_id is required.")
-        return self._request("GET", f"/orders/{order_id}")
+        return self._request("GET", f"/orders/{quote(str(order_id), safe="")}")
 
     def submit_order(self, symbol: str, quantity: float, side: str,
                      order_type: str = "market", time_in_force: str = "day",
@@ -118,4 +119,4 @@ class AlpacaPaperAdapter:
         symbol = str(symbol).strip().upper()
         if not symbol:
             raise ValueError("symbol is required.")
-        return self._request("DELETE", f"/positions/{symbol}")
+        return self._request("DELETE", f"/positions/{quote(symbol, safe="")}")
