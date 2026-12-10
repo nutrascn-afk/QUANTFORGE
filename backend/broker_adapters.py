@@ -84,15 +84,15 @@ class AlpacaPaperAdapter:
             raise ValueError("quantity must be a positive finite number.")
         if side not in {"buy", "sell"}:
             raise ValueError("side must be buy or sell.")
-        if order_type not in {"market", "limit", "stop", "stop_limit", "trailing_stop"}:
+        if order_type not in {"market", "limit"}:
             raise ValueError("Unsupported order type.")
         if time_in_force not in {"day", "gtc", "ioc", "fok"}:
             raise ValueError("Unsupported time_in_force.")
         if order_type in {"limit", "stop_limit"}:
             if limit_price is None or not math.isfinite(float(limit_price)) or float(limit_price) <= 0:
                 raise ValueError("A positive finite limit_price is required for limit orders.")
-        if not str(client_order_id).strip():
-            raise ValueError("client_order_id is required to protect against duplicate submissions.")
+        if not str(client_order_id).strip() or len(str(client_order_id)) > 48:
+            raise ValueError("client_order_id is required and must be at most 48 characters.")
 
         # Idempotency check before POST: a retry returns the prior order instead of duplicating it.
         lookup = self._client.get(
