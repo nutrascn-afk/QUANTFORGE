@@ -63,10 +63,20 @@ class SupabasePersistence:
     def load_events(self, limit=5000):
         if not self.enabled:
             return []
-        response = self._request("GET", "quantforge_events",
-                                 params={"select": "event_key,ts,kind,payload",
-                                         "order": "ts.asc", "limit": str(limit)})
-        return response.json()
+        events = []
+        page_size = 1000
+        while len(events) < limit:
+            start = len(events)
+            end = min(start + page_size, limit) - 1
+            response = self._request("GET", "quantforge_events",
+                                     params={"select": "event_key,ts,kind,payload",
+                                             "order": "ts.asc"},
+                                     headers={"Range": f"{start}-{end}"})
+            page = response.json()
+            events.extend(page)
+            if len(page) < (end - start + 1):
+                break
+        return events[:limit]
 
     def status(self):
         return {"enabled": self.enabled, "restored": self.restored,
