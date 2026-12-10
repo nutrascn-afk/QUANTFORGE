@@ -27,8 +27,13 @@ class Settings:
     supabase_url: str = os.getenv("SUPABASE_URL","")
     supabase_secret_key: str = os.getenv("SUPABASE_SECRET_KEY",os.getenv("SUPABASE_SERVICE_ROLE_KEY",""))
     gemini_api_key: str = os.getenv("GEMINI_API_KEY","")
+    gemini_api_key_2: str = os.getenv("GEMINI_API_KEY_2","")
     gemini_model: str = os.getenv("GEMINI_MODEL","gemini-3.1-flash-lite")
     ai_daily_review_enabled: bool = os.getenv("AI_DAILY_REVIEW_ENABLED","true").lower()=="true"
+
+    @property
+    def gemini_api_keys(self):
+        return tuple(dict.fromkeys(key.strip() for key in (self.gemini_api_key, self.gemini_api_key_2) if key and key.strip()))
 
     def validate(self):
         if os.getenv("RENDER","").lower()=="true" and len(self.api_access_token) < 32:
