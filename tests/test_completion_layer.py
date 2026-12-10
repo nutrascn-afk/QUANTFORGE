@@ -81,3 +81,14 @@ def test_yahoo_4h_requests_hourly_data_and_resamples_ohlcv():
     assert _yahoo_interval("4h") == "60m"
     assert 60 <= len(hourly) < len(frame)
     assert {"open", "high", "low", "close", "volume"} <= set(hourly.columns)
+
+
+def test_portfolio_snapshots_are_persisted_and_returned_chronologically(tmp_path):
+    from backend.store import Store
+    store = Store(str(tmp_path / "events.db"))
+    store.log("portfolio_snapshot", {"equity": 10100, "cash": 9500, "drawdown": 0.01, "open_positions": 1})
+    store.log("portfolio_snapshot", {"equity": 9900, "cash": 9300, "drawdown": 0.03, "open_positions": 2})
+    history = store.portfolio_history(10)
+    assert len(history) == 2
+    assert history[0]["equity"] == 10100
+    assert history[1]["equity"] == 9900
