@@ -251,14 +251,14 @@ def research_summary():
         trades=list(broker.trades[-500:])
         positions=list(broker.positions.values())
         marks=dict(broker.marks)
-    allocation=portfolio_allocation(latest_research_frames)
-    stress=portfolio_stress_test(positions,marks,fee_rate=settings.fee_rate,
-        transaction_cost_bps=settings.spread_bps+settings.slippage_bps)
-    market_map={symbol:market_for_symbol(symbol) for symbol in latest_research_frames}
-    with broker_lock:
         equity=broker._equity()
         peak=broker.peak_equity
-    risk=portfolio_risk_report(positions,marks,latest_research_frames,settings.initial_balance,equity,
+    research_frames=dict(latest_research_frames)
+    allocation=portfolio_allocation(research_frames)
+    stress=portfolio_stress_test(positions,marks,fee_rate=settings.fee_rate,
+        transaction_cost_bps=settings.spread_bps+settings.slippage_bps)
+    market_map={symbol:market_for_symbol(symbol) for symbol in research_frames}
+    risk=portfolio_risk_report(positions,marks,research_frames,settings.initial_balance,equity,
         market_by_symbol=market_map,max_exposure=settings.max_exposure,
         max_drawdown_limit=settings.max_drawdown,peak_equity=peak)
     return {"as_of":datetime.now(timezone.utc).isoformat(),
