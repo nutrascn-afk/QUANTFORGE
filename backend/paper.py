@@ -1,0 +1,67 @@
+from dataclasses import dataclass,asdict
+from datetime import datetime,timezone,date
+from .risk import size_position
+
+@dataclass
+class Position:
+    symbol:str; side:str; quantity:float; entry:float; stop:float; target:float
+    margin:float; entry_fee:float; opened_at:str
+
+class PaperBroker:
+    def __init__(self,balance=10000,fee_rate=.001,spread_bps=2,slippage_bps=3,
+                 risk_fraction=.005,max_exposure=.25,max_daily_loss=.03,max_drawdown=.10):
+        self.initial_balance=float(balance); self.cash=float(balance); self.fee=fee_rate
+        self.cost=(spread_bps+slippage_bps)/10000; self.risk_fraction=risk_fraction
+        self.max_exposure=max_exposure; self.max_daily_loss=max_daily_loss; self.max_drawdown=max_drawdown
+        self.positions={}; self.trades=[]; self.peak_equity=float(balance); self.day=date.today()
+        self.day_start_equity=float(balance); self.paused=False; self.lock_reason=None
+    def _equity(self,marks=None):
+        marks=marks or {}; total=self.cash
+        for p in self.positions.values():
+            px=marks.get(p.symbol,p.entry); pnl=(px-p.entry)*p.quantity*(1 if p.side=="long" else -1)
+            total+=p.margin+pnl
+        return total
+    def state(self,marks=None):
+        equity=self._equity(marks); self.peak_equity=max(self.peak_equity,equity)
+        return {"cash":round(self.cash,2),"equity":round(equity,2),"initial_balance":self.initial_balance,
+                "realized_trades":len(self.trades),"open_positions":[asdict(p) for p in self.positions.values()],
+                "paused":self.paused,"lock_reason":self.lock_reason,
+                "drawdown":round(max(0,(self.peak_equity-equity)/max(self.peak_equity,1)),4)}
+    def open(self,signal):
+        if self.paused or self.lock_reason:return {"opened":False,"reason":self.lock_reason or "Trading paused."}
+        if signal.symbol in self.positions:return {"opened":False,"reason":"Position already open for this symbol."}
+        decision=size_position(self._equity(),signal.price,signal.stop,self.risk_fraction,self.max_exposure)
+        if not decision.allowed:return {"opened":False,"reason":decision.reason}
+        px=signal.price*(1+self.cost if signal.side=="long" else 1-self.cost)
+        margin=decision.quantity*px; fee=margin*self.fee
+        if margin+fee>self.cash:return {"opened":False,"reason":"Insufficient cash for 1x simulated margin."}
+        self.cash-=margin+fee
+        self.positions[signal.symbol]=Position(signal.symbol,signal.side,decision.quantity,px,signal.stop,signal.target,
+            margin,fee,datetime.now(timezone.utc).isoformat())
+        return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount}
+    def mark(self,symbol,price):
+        p=self.positions.get(symbol)
+        if not p:return None
+        stop=price<=p.stop if p.side=="long" else price>=p.stop
+        target=price>=p.target if p.side=="long" else price<=p.target
+        return self.close(symbol,price,"stop" if stop else "target") if stop or target else None
+    def close(self,symbol,price,reason="manual"):
+        p=self.positions.pop(symbol,None)
+        if not p:return {"closed":False,"reason":"No open position."}
+        exit_px=price*(1-self.cost if p.side=="long" else 1+self.cost)
+        gross=(exit_px-p.entry)*p.quantity*(1 if p.side=="long" else -1)
+        exit_fee=abs(exit_px*p.quantity)*self.fee; pnl=gross-p.entry_fee-exit_fee
+        self.cash+=p.margin+gross-exit_fee
+        trade={"symbol":symbol,"side":p.side,"quantity":p.quantity,"entry":p.entry,"exit":exit_px,
+               "gross_pnl":gross,"fees":p.entry_fee+exit_fee,"pnl":pnl,"reason":reason,
+               "closed_at":datetime.now(timezone.utc).isoformat()}
+        self.trades.append(trade); self._check_limits()
+        return {"closed":True,**trade}
+    def _check_limits(self):
+        today=date.today(); equity=self._equity()
+        if today!=self.day:self.day,self.day_start_equity=today,equity
+        self.peak_equity=max(self.peak_equity,equity)
+        daily=(self.day_start_equity-equity)/max(self.day_start_equity,1)
+        dd=(self.peak_equity-equity)/max(self.peak_equity,1)
+        if daily>=self.max_daily_loss:self.lock_reason="Daily loss limit reached."
+        elif dd>=self.max_drawdown:self.lock_reason="Maximum drawdown reached."
