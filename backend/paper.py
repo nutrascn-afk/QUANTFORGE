@@ -54,7 +54,8 @@ class PaperBroker:
         if signal.symbol in self.positions:return {"opened":False,"reason":"Position already open for this symbol."}
         px=signal.price*(1+self.cost if signal.side=="long" else 1-self.cost)
         current_exposure=sum(abs(self.marks.get(p.symbol,p.entry)*p.quantity) for p in self.positions.values())
-        decision=size_position(self._equity(),px,signal.stop,self.risk_fraction,self.max_exposure,current_exposure)
+        risk_multiplier=max(0.1,min(1.0,float(getattr(signal,"risk_multiplier",1.0))))
+        decision=size_position(self._equity(),px,signal.stop,self.risk_fraction*risk_multiplier,self.max_exposure,current_exposure)
         if not decision.allowed:return {"opened":False,"reason":decision.reason}
         margin=decision.quantity*px; fee=margin*self.fee
         if margin+fee>self.cash:return {"opened":False,"reason":"Insufficient cash for 1x simulated margin."}
@@ -62,7 +63,7 @@ class PaperBroker:
         self.positions[signal.symbol]=Position(signal.symbol,signal.side,decision.quantity,px,signal.stop,signal.target,
             margin,fee,datetime.now(timezone.utc).isoformat(),signal.strategy,getattr(signal,"market","crypto"))
         self.marks[signal.symbol]=px
-        return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount}
+        return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount,"risk_multiplier":risk_multiplier}
     def mark(self,symbol,price):
         p=self.positions.get(symbol)
         if not p:return None
