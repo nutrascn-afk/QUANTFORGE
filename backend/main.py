@@ -359,6 +359,10 @@ def research_fundamentals(symbol:str,market:str="stock"):
     store.log("fundamentals_snapshot",result)
     return result
 
+@app.get("/api/research/fundamentals")
+def research_fundamentals(symbol:str,market:str="stock"):
+    return get_fundamentals(symbol,market)
+
 @app.get("/api/research/macro")
 def research_macro():
     return dict(macro_context_cache)
