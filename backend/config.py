@@ -23,8 +23,11 @@ class Settings:
     scan_market: str = os.getenv("SCAN_MARKET","crypto")
     scan_timeframe: str = os.getenv("SCAN_TIMEFRAME","1h")
     cors_origins: tuple = tuple(s.strip() for s in os.getenv("CORS_ORIGINS","https://nutrascn-afk.github.io,http://localhost:8000,http://127.0.0.1:8000").split(",") if s.strip())
+    api_access_token: str = os.getenv("API_ACCESS_TOKEN","")
 
     def validate(self):
+        if self.api_access_token and len(self.api_access_token) < 32:
+            raise ValueError("API_ACCESS_TOKEN must contain at least 32 characters.")
         if not self.paper_mode or self.live_trading_enabled:
             raise RuntimeError("Paper-only: PAPER_MODE=true and LIVE_TRADING_ENABLED=false are mandatory.")
         if self.initial_balance <= 0:
