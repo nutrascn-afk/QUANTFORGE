@@ -170,7 +170,7 @@ async def auto_scan_loop():
             failed=[item for item in cycle.get("markets",[]) if item.get("errors",0)>0]
             fingerprint="|".join(f"{item.get('market')}:{item.get('errors')}" for item in failed)
             if failed and fingerprint!=last_auto_scan_alert_fingerprint:
-                message="QUANTFORGE PAPER SCAN WARNING\\n"+ "\\n".join(
+                message="QUANTFORGE PAPER SCAN WARNING\n"+ "\n".join(
                     f"{item.get('market')}: {item.get('errors')}/{item.get('requested')} errors"
                     for item in failed
                 )
