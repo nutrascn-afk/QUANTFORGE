@@ -48,6 +48,12 @@ last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
 macro_context_cache={"status":"pending","indicators":[],"errors":[],"warning":"Waiting for first FRED refresh."}
 
+MAX_DATA_AGE_SECONDS = {
+    "1m": 120, "5m": 600, "15m": 1800, "30m": 3600,
+    "1h": 7200, "4h": 28800, "1d": 172800,
+}
+
+
 def completed_bar_as_of(frame):
     if frame is None or len(frame)==0:
         return datetime.now(timezone.utc)
@@ -57,6 +63,27 @@ def completed_bar_as_of(frame):
     previous,current=frame.index[-2],frame.index[-1]
     value=previous+(current-previous)
     return value.to_pydatetime() if hasattr(value,"to_pydatetime") else value
+
+
+def market_data_freshness(as_of, timeframe, now=None):
+    value = as_of.to_pydatetime() if hasattr(as_of, "to_pydatetime") else as_of
+    if not isinstance(value, datetime):
+        value = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    age = max(0.0, (current - value).total_seconds())
+    maximum = MAX_DATA_AGE_SECONDS.get(timeframe, 7200)
+    return {"age_seconds": round(age, 1), "max_age_seconds": maximum, "stale": age > maximum}
+
+
+def agent_health_status(last_status):
+    if last_status in {"idle", "insufficient_data"}:
+        return "idle"
+    healthy = {"complete", "historical_conditional_statistics", "proxy_only",
+               "estimated", "indicative_only", "small_sample", "throttled",
+               "normal", "blocked"}
+    return "active" if last_status in healthy else "degraded"
 
 def persist_broker_state():
     if not cloud_store.enabled: return False
@@ -164,6 +191,7 @@ def scan_all_markets():
                 "requested":len(symbols),
                 "scanned":len(rows),
                 "errors":sum(1 for row in rows if row.get("status")=="error"),
+                "stale":sum(1 for row in rows if row.get("status")=="stale_data"),
             })
         except Exception as exc:
             market_summaries.append({
@@ -177,6 +205,7 @@ def scan_all_markets():
         "total_requested":sum(item["requested"] for item in market_summaries),
         "total_scanned":sum(item["scanned"] for item in market_summaries),
         "total_errors":sum(item["errors"] for item in market_summaries),
+        "total_stale":sum(item.get("stale",0) for item in market_summaries),
     }
     store.log("auto_scan_cycle",summary)
     global last_auto_scan_cycle
@@ -444,10 +473,11 @@ def operations_status():
         "market_coverage":(last_auto_scan_cycle or {}).get("markets",[]),
         "data_quality":{"symbols_reporting":research_count,
             "stale_symbols":sum(1 for item in research_items
-                if item.get("data_age_seconds",0) > {"1m":120,"5m":600,"15m":1800,"30m":3600,"1h":7200,"4h":28800,"1d":172800}.get(item.get("timeframe"),7200)),
-            "oldest_age_seconds":max((item.get("data_age_seconds",0) for item in research_items),default=None),
+                if market_data_freshness(item.get("data_as_of"),item.get("timeframe"))["stale"]),
+            "oldest_age_seconds":max((market_data_freshness(item.get("data_as_of"),item.get("timeframe"))["age_seconds"] for item in research_items),default=None),
             "latest_data":[{"symbol":item.get("symbol"),"market":item.get("market"),
-                "data_as_of":item.get("data_as_of"),"age_seconds":item.get("data_age_seconds")}
+                "data_as_of":item.get("data_as_of"),
+                "age_seconds":market_data_freshness(item.get("data_as_of"),item.get("timeframe"))["age_seconds"]}
                 for item in research_items]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
         "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
@@ -577,7 +607,7 @@ def agent_status():
         elif not last:
             status="idle"
         else:
-            status="active" if last.get("status") in {"complete","historical_conditional_statistics","proxy_only","estimated","indicative_only","small_sample","throttled","normal","blocked"} else "degraded"
+            status=agent_health_status(last.get("status"))
         agents.append({"id":agent_id,"name":name,"status":status,"mode":mode,
                        "last_run":last.get("ts") if last else None,"last_detail":last.get("detail") if last else None})
     return {"total":len(agents),"agents":agents,
@@ -687,6 +717,19 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
+   data_as_of=completed_bar_as_of(frame)
+   freshness=market_data_freshness(data_as_of,timeframe)
+   if freshness["stale"]:
+    stale_result={"symbol":symbol,"market":market,"timeframe":timeframe,
+        "status":"stale_data","data_as_of":data_as_of.isoformat(),
+        "data_age_seconds":freshness["age_seconds"],
+        "max_age_seconds":freshness["max_age_seconds"],"signals":[],
+        "selected_signal":None,
+        "paper_execution":{"opened":False,
+            "reason":"Stale market data; entries, position supervision and mark updates are blocked."}}
+    results.append(stale_result)
+    store.log("stale_market_data",stale_result)
+    continue
    with broker_lock:
     position=broker.positions.get(symbol)
     open_positions_snapshot=dict(broker.positions)
@@ -708,8 +751,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
          "ts":datetime.now(timezone.utc).isoformat()}
     latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
         "ts":datetime.now(timezone.utc).isoformat(),
-        "data_as_of":completed_bar_as_of(frame).isoformat(),
-        "data_age_seconds":round(max(0.0,(datetime.now(timezone.utc)-completed_bar_as_of(frame)).total_seconds()),1),
+        "data_as_of":data_as_of.isoformat(),
+        "data_age_seconds":freshness["age_seconds"],
         "selected_signal":analysis.get("selected_signal"),
         "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
         "gate":analysis.get("specialist_gate",{})}

@@ -31,3 +31,24 @@ def test_scan_all_markets_invokes_each_market_and_continues_on_errors(monkeypatc
     assert summary["total_errors"] >= 1
     assert any(kind=="auto_scan_market_error" for kind,_ in logged)
     assert any(kind=="auto_scan_cycle" for kind,_ in logged)
+
+def test_market_data_freshness_blocks_158_minute_old_hourly_candles():
+    from datetime import datetime, timedelta, timezone
+    import backend.main as main
+
+    now = datetime(2026, 12, 10, 23, 7, tzinfo=timezone.utc)
+    stale = main.market_data_freshness(now - timedelta(minutes=158), "1h", now=now)
+    fresh = main.market_data_freshness(now - timedelta(minutes=59), "1h", now=now)
+
+    assert stale["stale"] is True
+    assert stale["max_age_seconds"] == 7200
+    assert fresh["stale"] is False
+
+
+def test_agent_idle_and_insufficient_data_are_not_degraded():
+    import backend.main as main
+
+    assert main.agent_health_status("idle") == "idle"
+    assert main.agent_health_status("insufficient_data") == "idle"
+    assert main.agent_health_status("complete") == "active"
+    assert main.agent_health_status("error") == "degraded"
