@@ -27,7 +27,7 @@ def route_strategy_signals(signals,regime):
     return selected,{"status":"complete","mode":mode,"reason":f"Selected {selected.strategy} for {label} regime.","selected_strategy":selected.strategy}
 
 class AgentPipeline:
-    """Three core stages plus six deterministic specialists; Gemini is on-demand."""
+    """Core risk stages, strategy routing and deterministic quantitative specialists."""
     def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None,initial_balance=10000.0):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
