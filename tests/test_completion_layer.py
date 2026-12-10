@@ -124,3 +124,10 @@ def test_99_percent_var_requires_250_aligned_observations():
     assert result["observations"] >= 250
     assert result["historical_var_99"] is not None
     assert result["historical_es_99"] is not None
+
+
+def test_completed_bar_timestamp_uses_last_closed_candle_end():
+    from backend.main import completed_bar_as_of
+    frame = make_frame(4)
+    expected = frame.index[-2] + (frame.index[-1] - frame.index[-2])
+    assert completed_bar_as_of(frame) == expected.to_pydatetime()
