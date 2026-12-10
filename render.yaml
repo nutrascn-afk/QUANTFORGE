@@ -19,4 +19,4 @@ services:
       - key: CORS_ORIGINS
         value: https://nutrascn-afk.github.io
       - key: API_ACCESS_TOKEN
-        sync: false
+        generateValue: true
