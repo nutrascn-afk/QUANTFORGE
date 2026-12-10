@@ -5,7 +5,7 @@ from .risk import size_position
 @dataclass
 class Position:
     symbol:str; side:str; quantity:float; entry:float; stop:float; target:float
-    margin:float; entry_fee:float; opened_at:str
+    margin:float; entry_fee:float; opened_at:str; strategy:str
 
 class PaperBroker:
     def __init__(self,balance=10000,fee_rate=.001,spread_bps=2,slippage_bps=3,
@@ -37,7 +37,7 @@ class PaperBroker:
         if margin+fee>self.cash:return {"opened":False,"reason":"Insufficient cash for 1x simulated margin."}
         self.cash-=margin+fee
         self.positions[signal.symbol]=Position(signal.symbol,signal.side,decision.quantity,px,signal.stop,signal.target,
-            margin,fee,datetime.now(timezone.utc).isoformat())
+            margin,fee,datetime.now(timezone.utc).isoformat(),signal.strategy)
         return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount}
     def mark(self,symbol,price):
         p=self.positions.get(symbol)
@@ -52,7 +52,7 @@ class PaperBroker:
         gross=(exit_px-p.entry)*p.quantity*(1 if p.side=="long" else -1)
         exit_fee=abs(exit_px*p.quantity)*self.fee; pnl=gross-p.entry_fee-exit_fee
         self.cash+=p.margin+gross-exit_fee
-        trade={"symbol":symbol,"side":p.side,"quantity":p.quantity,"entry":p.entry,"exit":exit_px,
+        trade={"symbol":symbol,"side":p.side,"strategy":p.strategy,"quantity":p.quantity,"entry":p.entry,"exit":exit_px,
                "gross_pnl":gross,"fees":p.entry_fee+exit_fee,"pnl":pnl,"reason":reason,
                "closed_at":datetime.now(timezone.utc).isoformat()}
         self.trades.append(trade); self._check_limits()
