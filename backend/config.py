@@ -26,6 +26,8 @@ class Settings:
     api_access_token: str = os.getenv("API_ACCESS_TOKEN","")
 
     def validate(self):
+        if os.getenv("RENDER","").lower()=="true" and len(self.api_access_token) < 32:
+            raise RuntimeError("Set API_ACCESS_TOKEN to a random secret of at least 32 characters in the hosting service.")
         if self.api_access_token and len(self.api_access_token) < 32:
             raise ValueError("API_ACCESS_TOKEN must contain at least 32 characters.")
         if not self.paper_mode or self.live_trading_enabled:
