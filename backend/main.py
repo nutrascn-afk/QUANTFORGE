@@ -15,6 +15,7 @@ from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
 from .ai import advise
+from .telegram import notify
 
 settings.validate()
 store=Store(settings.database_path);market_data=MarketData();pipeline=AgentPipeline()
@@ -112,6 +113,10 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
     if not broker.paused and not broker.lock_reason:
      item["paper_execution"]=broker.open(Signal(**selected))
      store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
+     if item["paper_execution"].get("opened"):
+      try:
+       notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
+      except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
    if closed and closed.get("closed"):store.log("trade",closed)
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
