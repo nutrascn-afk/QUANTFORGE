@@ -1,5 +1,6 @@
+import asyncio
 from pathlib import Path
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager,suppress
 from fastapi import FastAPI,HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,8 +20,24 @@ store=Store(settings.database_path);market_data=MarketData();pipeline=AgentPipel
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 
+async def auto_scan_loop():
+    while True:
+        try:
+            await asyncio.to_thread(scan,list(settings.scan_symbols),settings.scan_market,settings.scan_timeframe)
+        except Exception as exc:
+            store.log("auto_scan_error",{"error":str(exc)})
+        await asyncio.sleep(settings.scan_interval_seconds)
+
 @asynccontextmanager
-async def lifespan(app):yield
+async def lifespan(app):
+    task=asyncio.create_task(auto_scan_loop()) if settings.bot_autorun else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 app=FastAPI(title="QUANTFORGE",version="1.1.0",lifespan=lifespan)
 static_dir=Path(__file__).parent.parent/"frontend"
 if static_dir.exists():app.mount("/static",StaticFiles(directory=static_dir),name="static")
@@ -37,10 +54,13 @@ def home():
  return p.read_text(encoding="utf-8") if p.exists() else "<h1>QUANTFORGE API</h1>"
 
 @app.get("/api/health")
-def health():return {"status":"ok","mode":"paper-only","live_trading":False,"version":"1.1.0"}
+def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"version":"1.1.0"}
 
 @app.get("/api/state")
-def state():return broker.state()
+def state():return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
+
+@app.get("/api/autorun")
+def autorun_status():return {"enabled":settings.bot_autorun,"interval_seconds":settings.scan_interval_seconds,"symbols":settings.scan_symbols,"market":settings.scan_market,"timeframe":settings.scan_timeframe}
 
 @app.get("/api/events")
 def events(limit:int=50):return store.recent(max(1,min(limit,200)))
