@@ -85,6 +85,22 @@ class Store:
             "by_strategy":by_strategy,"recent_trades":trades[-50:],
             "warning":"Small samples are not statistically reliable. Results are simulated paper trades only."}
 
+    def portfolio_history(self,limit=500):
+        with self.connect() as db:
+            rows=db.execute("SELECT ts,payload FROM events WHERE kind='portfolio_snapshot' ORDER BY id DESC LIMIT ?",
+                            (max(1,min(int(limit),2000)),)).fetchall()
+        samples=[]
+        for row in reversed(rows):
+            try:
+                item=json.loads(row["payload"])
+                samples.append({"ts":row["ts"],"equity":float(item["equity"]),
+                                "cash":float(item.get("cash",0)),
+                                "drawdown":float(item.get("drawdown",0)),
+                                "open_positions":int(item.get("open_positions",0))})
+            except (KeyError,TypeError,ValueError):
+                continue
+        return samples
+
     def last_daily_review(self):
         with self.connect() as db:
             row=db.execute("SELECT ts,payload FROM events WHERE kind='ai_daily_review' ORDER BY id DESC LIMIT 1").fetchone()
