@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
 from threading import Lock,RLock
@@ -301,6 +302,10 @@ def operations_status():
     agents=agent_status()["agents"]
     universe=automatic_scan_universe()
     return {"as_of":datetime.now(timezone.utc).isoformat(),
+        "deployment":{"platform":"Render" if os.getenv("RENDER")=="true" else "other",
+            "git_commit":os.getenv("RENDER_GIT_COMMIT","unknown"),
+            "git_branch":os.getenv("RENDER_GIT_BRANCH","unknown"),
+            "service_name":os.getenv("RENDER_SERVICE_NAME","unknown")},
         "paper_only":settings.paper_mode and not settings.live_trading_enabled,
         "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds,
         "last_scan_cycle":last_auto_scan_cycle,
