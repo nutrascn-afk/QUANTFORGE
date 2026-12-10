@@ -1,4 +1,4 @@
-name: QUANTFORGE CI - release candidate
+name: QUANTFORGE CI - final full-stack validation
 on:
   push:
     branches: [main]
