@@ -37,10 +37,15 @@ class PaperBroker:
         self.lock_reason=state.get("lock_reason")
 
     def _equity(self,marks=None):
-        marks=self.marks if marks is None else marks; total=self.cash
+        marks=self.marks if marks is None else marks
+        total=self.cash
         for p in self.positions.values():
-            px=marks.get(p.symbol,p.entry); pnl=(px-p.entry)*p.quantity*(1 if p.side=="long" else -1)
-            total+=p.margin+pnl
+            px=marks.get(p.symbol,p.entry)
+            direction=1 if p.side=="long" else -1
+            exit_px=px*(1-self.cost if p.side=="long" else 1+self.cost)
+            gross=(exit_px-p.entry)*p.quantity*direction
+            exit_fee=abs(exit_px*p.quantity)*self.fee
+            total+=p.margin+gross-exit_fee
         return total
     def state(self,marks=None):
         self._check_limits(); equity=self._equity(marks); self.peak_equity=max(self.peak_equity,equity)
@@ -48,13 +53,17 @@ class PaperBroker:
                 "realized_trades":len(self.trades),"open_positions":[asdict(p) for p in self.positions.values()],
                 "paused":self.paused,"lock_reason":self.lock_reason,
                 "drawdown":round(max(0,(self.peak_equity-equity)/max(self.peak_equity,1)),4)}
-    def open(self,signal):
+    def open(self,signal,risk_scale=1.0):
         self._check_limits()
+        try:risk_scale=float(risk_scale)
+        except (TypeError,ValueError):risk_scale=0.0
+        risk_scale=max(0.0,min(1.0,risk_scale))
+        if risk_scale<=0:return {"opened":False,"reason":"Dynamic risk governor blocked this entry."}
         if self.paused or self.lock_reason:return {"opened":False,"reason":self.lock_reason or "Trading paused."}
         if signal.symbol in self.positions:return {"opened":False,"reason":"Position already open for this symbol."}
         px=signal.price*(1+self.cost if signal.side=="long" else 1-self.cost)
         current_exposure=sum(abs(self.marks.get(p.symbol,p.entry)*p.quantity) for p in self.positions.values())
-        decision=size_position(self._equity(),px,signal.stop,self.risk_fraction,self.max_exposure,current_exposure)
+        decision=size_position(self._equity(),px,signal.stop,self.risk_fraction*risk_scale,self.max_exposure,current_exposure)
         if not decision.allowed:return {"opened":False,"reason":decision.reason}
         margin=decision.quantity*px; fee=margin*self.fee
         if margin+fee>self.cash:return {"opened":False,"reason":"Insufficient cash for 1x simulated margin."}
@@ -62,7 +71,19 @@ class PaperBroker:
         self.positions[signal.symbol]=Position(signal.symbol,signal.side,decision.quantity,px,signal.stop,signal.target,
             margin,fee,datetime.now(timezone.utc).isoformat(),signal.strategy)
         self.marks[signal.symbol]=px
-        return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount}
+        return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount,
+                "risk_scale":risk_scale}
+    def tighten_stop(self,symbol,candidate_stop,price):
+        p=self.positions.get(symbol)
+        if not p:return {"updated":False,"reason":"No open position."}
+        candidate=float(candidate_stop);price=float(price)
+        if p.side=="long" and p.stop<candidate<price:
+            p.stop=candidate
+            return {"updated":True,"stop":p.stop}
+        if p.side=="short" and price<candidate<p.stop:
+            p.stop=candidate
+            return {"updated":True,"stop":p.stop}
+        return {"updated":False,"stop":p.stop,"reason":"Trailing stop cannot loosen or cross the current mark."}
     def mark(self,symbol,price):
         p=self.positions.get(symbol)
         if not p:return None
