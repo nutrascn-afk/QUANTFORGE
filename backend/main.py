@@ -26,7 +26,7 @@ static_dir=Path(__file__).parent.parent/"frontend"
 if static_dir.exists():app.mount("/static",StaticFiles(directory=static_dir),name="static")
 
 class BacktestRequest(BaseModel):
- symbol:str="BTC/USDT";market:str="crypto";timeframe:str="1h";limit:int=Field(500,ge=60,le=2000)
+ symbol:str="BTC/USD";market:str="crypto";timeframe:str="1h";limit:int=Field(500,ge=60,le=2000)
 class AdviceRequest(BaseModel):
  signal:dict
  context:str=""
@@ -55,7 +55,7 @@ def memory():return {"patterns":store.pattern_memory(),"note":"Historical paper-
 async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
 
 @app.get("/api/market")
-def market(symbol:str="BTC/USDT",market:str="crypto",timeframe:str="1h",limit:int=300):
+def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int=300):
  try:
   frame=market_data.candles(symbol,market,timeframe,limit)
   return {"symbol":symbol,"market":market,"timeframe":timeframe,"candles":[
@@ -73,7 +73,7 @@ def backtest(req:BacktestRequest):
  except Exception as exc:raise HTTPException(502,f"Backtest could not run: {exc}")
 
 @app.post("/api/scan")
-def scan(symbols:list[str]=["BTC/USDT","ETH/USDT","SOL/USDT"],market:str="crypto",timeframe:str="1h"):
+def scan(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",timeframe:str="1h"):
  if not 1<=len(symbols)<=20:raise HTTPException(400,"Scan requires 1–20 symbols.")
  results=[]
  for symbol in symbols:
