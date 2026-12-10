@@ -39,7 +39,8 @@ async def daily_ai_review_loop():
             last=store.last_daily_review()
             last_date=(last or {}).get("ts","")[:10]
             if (settings.ai_daily_review_enabled and settings.gemini_api_key
-                    and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()):
+                    and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()
+                    and store.daily_review_summary().get("closed_trades",0)>0):
                 await run_daily_ai_review()
         except Exception as exc:
             store.log("ai_daily_review_error",{"error":str(exc)})
@@ -130,6 +131,8 @@ async def ai_review_now():
     last=store.last_daily_review()
     if last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
         return last
+    if store.daily_review_summary().get("closed_trades",0)==0:
+        raise HTTPException(409,"No completed paper trades are available for analysis yet.")
     try:return await run_daily_ai_review()
     except Exception as exc:
         store.log("ai_daily_review_error",{"error":str(exc)})
