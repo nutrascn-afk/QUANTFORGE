@@ -32,7 +32,8 @@ class PaperBroker:
         if self.paused or self.lock_reason:return {"opened":False,"reason":self.lock_reason or "Trading paused."}
         if signal.symbol in self.positions:return {"opened":False,"reason":"Position already open for this symbol."}
         px=signal.price*(1+self.cost if signal.side=="long" else 1-self.cost)
-        decision=size_position(self._equity(),px,signal.stop,self.risk_fraction,self.max_exposure)
+        current_exposure=sum(p.margin for p in self.positions.values())
+        decision=size_position(self._equity(),px,signal.stop,self.risk_fraction,self.max_exposure,current_exposure)
         if not decision.allowed:return {"opened":False,"reason":decision.reason}
         margin=decision.quantity*px; fee=margin*self.fee
         if margin+fee>self.cash:return {"opened":False,"reason":"Insufficient cash for 1x simulated margin."}
