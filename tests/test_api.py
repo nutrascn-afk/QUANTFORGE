@@ -2,11 +2,11 @@ import asyncio
 import httpx
 from backend.main import app
 
-def request(method,path):
+def request(method,path,headers=None):
     async def perform():
         transport=httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport,base_url="http://test") as client:
-            return await client.request(method,path)
+            return await client.request(method,path,headers=headers)
     return asyncio.run(perform())
 
 def test_health_is_paper_only():
@@ -48,3 +48,12 @@ def test_autorun_configuration_endpoint():
     assert response.status_code==200
     body=response.json()
     assert "enabled" in body and body["interval_seconds"]>=60
+
+def test_remote_api_requires_bearer_token(monkeypatch):
+    import backend.main as main
+    token="qf-test-token-123456789012345678901234"
+    monkeypatch.setattr(main.settings,"api_access_token",token)
+    denied=request("GET","/api/state")
+    allowed=request("GET","/api/state",headers={"Authorization":"Bearer "+token})
+    assert denied.status_code==401
+    assert allowed.status_code==200
