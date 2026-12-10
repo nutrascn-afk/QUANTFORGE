@@ -16,7 +16,7 @@ def run_backtest(frame,initial_balance=10000,fee_rate=.001,spread_bps=2,slippage
                 if q>0 and q*entry+fee<=cash:cash-=q*entry+fee;qty=q;entry_fee=fee
         elif qty>0 and (px<=stop or px>=target):
             exit_px=px*(1-cost); fee=qty*exit_px*fee_rate; pnl=qty*(exit_px-entry)-entry_fee-fee
-            cash+=qty*exit_px-fee; trades.append({"entry":entry,"exit":exit_px,"pnl":pnl,"fees":entry_fee+fee});qty=0;entry_fee=0
+            cash+=qty*exit_px-fee; trades.append({"entry":entry,"exit":exit_px,"quantity":qty,"pnl":pnl,"fees":entry_fee+fee});qty=0;entry_fee=0
         equity.append(cash+qty*px)
     final=cash+qty*float(close.iloc[-1]); curve=pd.Series(equity,dtype=float)
     dd=float(((curve.cummax()-curve)/curve.cummax()).max()) if len(curve) else 0
