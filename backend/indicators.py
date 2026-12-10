@@ -9,7 +9,8 @@ def validate_ohlcv(frame):
     if missing: raise ValueError(f"Missing OHLCV columns: {sorted(missing)}")
     out=frame.copy()
     for col in REQUIRED: out[col]=pd.to_numeric(out[col],errors="coerce")
-    out=out.dropna(subset=["open","high","low","close"])
+    out=out.dropna(subset=list(REQUIRED))
+    out=out[(out.close>0)&(out.volume>=0)]
     out=out[(out.high>=out[["open","close","low"]].max(axis=1)) & (out.low<=out[["open","close","high"]].min(axis=1))]
     out=out[~out.index.duplicated(keep="last")].sort_index()
     if len(out)<60: raise ValueError("At least 60 valid candles are required.")
