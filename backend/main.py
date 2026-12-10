@@ -13,6 +13,7 @@ from .config import settings
 from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
+from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline
 from .strategy import Signal
 from .backtest import run_backtest
@@ -22,10 +23,21 @@ from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify
 
 settings.validate()
-store=Store(settings.database_path);market_data=MarketData();pipeline=AgentPipeline()
+cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
+store=Store(settings.database_path);store.set_cloud(cloud_store);market_data=MarketData();pipeline=AgentPipeline()
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 broker_lock=RLock()
+
+def persist_broker_state():
+    if not cloud_store.enabled: return False
+    try:
+        with broker_lock: snapshot=broker.export_state()
+        cloud_store.save_state(snapshot)
+        return True
+    except Exception as exc:
+        cloud_store.last_error=str(exc)
+        return False
 
 async def run_daily_ai_review():
     summary=store.daily_review_summary()
@@ -83,6 +95,16 @@ async def auto_scan_loop():
 
 @asynccontextmanager
 async def lifespan(app):
+    if cloud_store.enabled:
+        try:
+            store.import_cloud_events(cloud_store.load_events())
+            snapshot=cloud_store.load_state()
+            if snapshot:
+                with broker_lock: broker.restore_state(snapshot)
+            else:
+                persist_broker_state()
+        except Exception as exc:
+            cloud_store.last_error=str(exc)
     tasks=[]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
     if settings.ai_daily_review_enabled and settings.gemini_api_key:
@@ -121,6 +143,10 @@ def home():
 
 @app.get("/api/health")
 def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
+
+@app.get("/api/persistence")
+def persistence_status():
+ return {**cloud_store.status(),"configured":cloud_store.enabled,"storage":"supabase" if cloud_store.enabled else "local-only","mode":"paper-only"}
 
 @app.get("/api/config")
 def public_config():
@@ -267,6 +293,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
+ persist_broker_state()
  return {"results":results,"state":broker.state()}
 
 @app.post("/api/scan")
@@ -276,13 +303,13 @@ def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market
 @app.post("/api/pause")
 def pause():
  with broker_lock:
-  broker.paused=True;store.log("control",{"paused":True});return {"paused":True}
+  broker.paused=True;store.log("control",{"paused":True});persist_broker_state();return {"paused":True}
 
 @app.post("/api/resume")
 def resume():
  with broker_lock:
   if broker.lock_reason:raise HTTPException(409,f"Risk lock cannot be bypassed: {broker.lock_reason}")
-  broker.paused=False;store.log("control",{"paused":False});return {"paused":False}
+  broker.paused=False;store.log("control",{"paused":False});persist_broker_state();return {"paused":False}
 
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str,price:float):
@@ -290,6 +317,7 @@ def close(symbol:str,price:float):
   result=broker.close(symbol,price)
   if result.get("closed"):
    store.log("trade",result)
+   persist_broker_state()
    try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
    except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
   return result

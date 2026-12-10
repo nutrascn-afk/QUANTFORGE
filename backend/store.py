@@ -1,4 +1,4 @@
-import sqlite3,json
+import sqlite3,json,uuid
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime,timezone
@@ -6,11 +6,15 @@ from datetime import datetime,timezone
 class Store:
     def __init__(self,path):
         self.path=path
+        self.cloud=None
         parent=Path(path).expanduser().parent
         parent.mkdir(parents=True,exist_ok=True)
         with self.connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,ts TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_events_kind_ts ON events(kind,ts)")
+            columns={row[1] for row in db.execute("PRAGMA table_info(events)")}
+            if "event_key" not in columns: db.execute("ALTER TABLE events ADD COLUMN event_key TEXT")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_events_event_key ON events(event_key) WHERE event_key IS NOT NULL")
 
     @contextmanager
     def connect(self):
@@ -25,10 +29,29 @@ class Store:
         finally:
             db.close()
 
-    def log(self,kind,payload):
+    def set_cloud(self,cloud):
+        self.cloud=cloud
+
+    def import_cloud_events(self,events):
+        imported=0
         with self.connect() as db:
-            db.execute("INSERT INTO events(ts,kind,payload) VALUES(?,?,?)",
-                (datetime.now(timezone.utc).isoformat(),kind,json.dumps(payload,default=str)))
+            for event in events:
+                key=event.get("event_key")
+                if not key: continue
+                cur=db.execute("INSERT OR IGNORE INTO events(ts,kind,payload,event_key) VALUES(?,?,?,?)",
+                    (event["ts"],event["kind"],json.dumps(event["payload"],default=str),key))
+                imported+=cur.rowcount
+        return imported
+
+    def log(self,kind,payload):
+        ts=datetime.now(timezone.utc).isoformat(); key=str(uuid.uuid4())
+        with self.connect() as db:
+            db.execute("INSERT INTO events(ts,kind,payload,event_key) VALUES(?,?,?,?)",
+                (ts,kind,json.dumps(payload,default=str),key))
+        if self.cloud and self.cloud.enabled:
+            try: self.cloud.append_event(kind,payload,ts,key)
+            except Exception as exc: self.cloud.last_error=str(exc)
+        return ts
 
     def recent(self,limit=100):
         with self.connect() as db:
