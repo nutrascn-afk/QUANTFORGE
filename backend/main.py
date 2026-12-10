@@ -48,6 +48,9 @@ def events(limit:int=50):return store.recent(max(1,min(limit,200)))
 @app.get("/api/news")
 def news(limit:int=20):return headlines(limit=max(1,min(limit,50)))
 
+@app.get("/api/memory")
+def memory():return {"patterns":store.pattern_memory(),"note":"Historical paper-trade outcomes only; small samples are not statistically reliable."}
+
 @app.post("/api/advice")
 async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
 
