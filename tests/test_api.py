@@ -38,10 +38,10 @@ def test_scan_accepts_market_and_symbol_query_parameters(monkeypatch):
     close=pd.Series([100.0]*120,index=index)
     frame=pd.DataFrame({"open":close,"high":close+1,"low":close-1,"close":close,"volume":1000},index=index)
     monkeypatch.setattr(main.market_data,"candles",lambda symbol,market,timeframe,limit:frame)
-    response=request("POST","/api/scan?symbols=SPY&market=stock&timeframe=1h")
+    response=request("POST","/api/scan?symbols=SPY&symbols=AAPL&market=stock&timeframe=1h")
     assert response.status_code==200
-    assert response.json()["results"][0]["symbol"]=="SPY"
-    assert response.json()["results"][0]["status"]=="ok"
+    assert [item["symbol"] for item in response.json()["results"]]==["SPY","AAPL"]
+    assert all(item["status"]=="ok" for item in response.json()["results"])
 
 def test_autorun_configuration_endpoint():
     response=request("GET","/api/autorun")
