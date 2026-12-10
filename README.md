@@ -99,7 +99,7 @@ QUANTFORGE includes three core stages, seventeen deterministic specialists and o
 - **Execution Quality:** estimated fees, spread and slippage from configuration, not actual fills.
 - **Trade Review:** closed paper-trade expectancy, win rate, profit factor and loss streaks.
 - **Black Swan Risk:** heuristic combination of price anomalies and risk headlines; not a rare-event prediction.
-- **Predictive Model:** regularized logistic classifier with chronological holdout metrics and uncalibrated up/down odds. It is advisory only and does not change order decisions.
+- **Predictive Model:** regularized logistic classifier with chronological Platt calibration, reliability metrics, a momentum benchmark and feature-drift diagnostics. It is advisory only and does not change order decisions.
 - **Risk Throttle:** an internal control inside Risk Review halves or reduces configured risk during volatility expansion and blocks entries on severe anomaly/event flags. It never increases the configured base risk.
 
 A regime-aware Strategy Router prioritizes trend/breakout strategies in directional regimes and mean-reversion in sideways regimes. The research API exposes empirical conditional return frequencies, walk-forward folds, bootstrap Monte Carlo sensitivity, risk-of-ruin estimates and deterministic portfolio stress scenarios. These are historical statistics, not calibrated predictions. GET /api/research summarizes current cached research; POST /api/research/robustness runs a historical robustness report. Strategy experiments now evaluate up to five instruments in each of the six markets when data is available. The Quant Research Lab in the dashboard displays indicative allocations and Monte Carlo results.
