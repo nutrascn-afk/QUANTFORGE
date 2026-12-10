@@ -15,6 +15,27 @@ class PaperBroker:
         self.max_exposure=max_exposure; self.max_daily_loss=max_daily_loss; self.max_drawdown=max_drawdown
         self.positions={}; self.trades=[]; self.marks={}; self.peak_equity=float(balance); self.day=date.today()
         self.day_start_equity=float(balance); self.paused=False; self.lock_reason=None
+    def export_state(self):
+        return {"version":1,"initial_balance":self.initial_balance,"cash":self.cash,"positions":[asdict(p) for p in self.positions.values()],
+                "trades":self.trades,"marks":self.marks,"peak_equity":self.peak_equity,"day":self.day.isoformat(),
+                "day_start_equity":self.day_start_equity,"paused":self.paused,"lock_reason":self.lock_reason}
+
+    def restore_state(self,state):
+        if not isinstance(state,dict) or state.get("version")!=1: raise ValueError("Unsupported paper broker snapshot.")
+        positions={}
+        for raw in state.get("positions",[]):
+            position=Position(**raw)
+            if position.side not in ("long","short") or position.quantity<=0 or position.entry<=0:
+                raise ValueError("Invalid persisted paper position.")
+            positions[position.symbol]=position
+        cash=float(state["cash"]); initial=float(state["initial_balance"])
+        if cash<0 or initial<=0: raise ValueError("Invalid persisted paper balance.")
+        self.cash=cash; self.initial_balance=initial; self.positions=positions
+        self.trades=list(state.get("trades",[])); self.marks={str(k):float(v) for k,v in state.get("marks",{}).items()}
+        self.peak_equity=float(state.get("peak_equity",initial)); self.day=date.fromisoformat(state.get("day",date.today().isoformat()))
+        self.day_start_equity=float(state.get("day_start_equity",initial)); self.paused=bool(state.get("paused",False))
+        self.lock_reason=state.get("lock_reason")
+
     def _equity(self,marks=None):
         marks=self.marks if marks is None else marks; total=self.cash
         for p in self.positions.values():
