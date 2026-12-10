@@ -16,7 +16,8 @@ def _finite(value, default=0.0):
         return default
 
 def market_regime(frame):
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce").dropna()
     if len(close)<55:return {"status":"insufficient_data","regime":"unknown","confidence":0.0,"detail":"At least 55 closes required."}
     fast=close.ewm(span=20,adjust=False).mean()
     slow=close.ewm(span=50,adjust=False).mean()
@@ -30,8 +31,9 @@ def market_regime(frame):
     return {"status":"complete","regime":regime,"confidence":round(confidence,3),"ema_gap_atr":round(gap,3),"slow_slope_atr":round(slope,3)}
 
 def anomaly_detection(frame):
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
-    volume=pd.to_numeric(frame["volume"],errors="coerce").fillna(0)
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce").dropna()
+    volume=pd.to_numeric(data["volume"],errors="coerce").fillna(0)
     if len(close)<30 or len(volume)<30:return {"status":"insufficient_data","anomaly":False,"detail":"At least 30 candles required."}
     returns=close.pct_change().dropna()
     baseline=returns.iloc[:-1].tail(100)
@@ -48,7 +50,8 @@ def anomaly_detection(frame):
 def correlation_analysis(frames):
     returns={}
     for symbol,frame in (frames or {}).items():
-        close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+        data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+        close=pd.to_numeric(data["close"],errors="coerce").dropna()
         if len(close)>=4: returns[symbol]=close.pct_change().dropna().tail(100).reset_index(drop=True)
     pairs=[]
     names=list(returns)
