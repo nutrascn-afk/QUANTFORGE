@@ -3,6 +3,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager,suppress
 from threading import RLock
 from fastapi import FastAPI,HTTPException,Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
@@ -41,7 +42,8 @@ async def lifespan(app):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-app=FastAPI(title="QUANTFORGE",version="1.1.0",lifespan=lifespan)
+app=FastAPI(title="QUANTFORGE",version="1.2.0",lifespan=lifespan)
+app.add_middleware(CORSMiddleware,allow_origins=list(settings.cors_origins),allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Content-Type"])
 static_dir=Path(__file__).parent.parent/"frontend"
 if static_dir.exists():app.mount("/static",StaticFiles(directory=static_dir),name="static")
 
