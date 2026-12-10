@@ -92,6 +92,9 @@ def test_portfolio_snapshots_are_persisted_and_returned_chronologically(tmp_path
     assert len(history) == 2
     assert history[0]["equity"] == 10100
     assert history[1]["equity"] == 9900
+    latest = store.last_event("portfolio_snapshot")
+    assert latest is not None
+    assert '"equity": 9900' in latest["payload"]
 
 
 def test_daily_loss_lock_resets_at_next_utc_day_but_drawdown_lock_does_not():
