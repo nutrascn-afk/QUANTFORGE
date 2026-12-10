@@ -330,7 +330,10 @@ def research_summary():
         marks=dict(broker.marks)
         equity=broker._equity()
         peak=broker.peak_equity
-    research_frames=dict(latest_research_frames)
+    with research_lock:
+        research_frames=dict(latest_research_frames)
+        research_items=list(latest_research.values())[-60:]
+        research_count=len(latest_research)
     allocation=portfolio_allocation(research_frames)
     stress=portfolio_stress_test(positions,marks,fee_rate=settings.fee_rate,
         transaction_cost_bps=settings.spread_bps+settings.slippage_bps)
@@ -339,8 +342,8 @@ def research_summary():
         market_by_symbol=market_map,max_exposure=settings.max_exposure,
         max_drawdown_limit=settings.max_drawdown,peak_equity=peak)
     return {"as_of":datetime.now(timezone.utc).isoformat(),
-        "coverage":{"symbols_with_research":len(latest_research),"markets":sorted({v.get("market") for v in latest_research.values()})},
-        "latest_symbols":list(latest_research.values())[-60:],
+        "coverage":{"symbols_with_research":research_count,"markets":sorted({v.get("market") for v in research_items})},
+        "latest_symbols":research_items,
         "portfolio_allocation":allocation,
         "trade_review":store.daily_review_summary(limit=200),
         "monte_carlo":monte_carlo_trade_paths(trades,simulations=1000,initial_balance=settings.initial_balance),
