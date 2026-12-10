@@ -124,20 +124,38 @@ def multi_timeframe_analysis(frames_by_timeframe):
 
 
 
-def risk_throttle(volatility, anomaly=None, black_swan=None):
+def risk_throttle(volatility, anomaly=None, black_swan=None, trade_history=None):
     """Conservative deterministic risk multiplier; never increases configured base risk."""
     level=(black_swan or {}).get("level","normal")
     expanding=(volatility or {}).get("volatility_regime")=="expanding"
     ratio=_num((volatility or {}).get("recent_to_baseline_ratio"),1.0)
     if bool((anomaly or {}).get("anomaly")) or level=="elevated":
-        return {"status":"blocked","risk_multiplier":0.0,"reason":"Anomaly or elevated event-risk flag."}
+        return {"status":"blocked","risk_multiplier":0.0,"reason":"Anomaly or elevated event-risk flag.","loss_streak":0}
+    multiplier=1.0
+    reasons=[]
     if expanding and ratio>=1.5:
-        return {"status":"throttled","risk_multiplier":0.25,"reason":"Volatility expansion above 1.5x baseline."}
-    if expanding:
-        return {"status":"throttled","risk_multiplier":0.5,"reason":"Volatility expansion; position risk halved."}
+        multiplier=min(multiplier,0.25);reasons.append("Volatility expansion above 1.5x baseline.")
+    elif expanding:
+        multiplier=min(multiplier,0.5);reasons.append("Volatility expansion; position risk halved.")
     if level=="watch":
-        return {"status":"throttled","risk_multiplier":0.5,"reason":"Elevated event or anomaly watch."}
-    return {"status":"normal","risk_multiplier":1.0,"reason":"Base risk budget retained; never increased."}
+        multiplier=min(multiplier,0.5);reasons.append("Elevated event or anomaly watch.")
+    streak=0
+    for trade in reversed(list(trade_history or [])[-20:]):
+        if _num(trade.get("pnl"))<0:
+            streak+=1
+        else:
+            break
+    if streak>=5:
+        return {"status":"blocked","risk_multiplier":0.0,
+                "reason":"Five consecutive closed losses; new entries blocked pending recovery.",
+                "loss_streak":streak}
+    if streak>=3:
+        multiplier=min(multiplier,0.5)
+        reasons.append("Three or more consecutive closed losses; risk halved.")
+    return {"status":"throttled" if multiplier<1 else "normal",
+            "risk_multiplier":multiplier,
+            "reason":" ".join(reasons) if reasons else "Base risk budget retained; never increased.",
+            "loss_streak":streak}
 
 
 def derive_timeframe_frames(frame, source_timeframe="1h"):
