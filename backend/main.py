@@ -152,19 +152,20 @@ def scan_all_markets():
     return last_auto_scan_cycle
 
 async def auto_scan_loop():
+    loop=asyncio.get_running_loop()
     while True:
+        previous=last_auto_scan_cycle
+        if previous and previous.get("ts"):
+            try:
+                last_time=datetime.fromisoformat(previous["ts"].replace("Z","+00:00"))
+                age=(datetime.now(timezone.utc)-last_time).total_seconds()
+                remaining=settings.scan_interval_seconds-age
+                if remaining>0:
+                    await asyncio.sleep(remaining)
+            except (TypeError,ValueError):
+                pass
+        cycle_started=loop.time()
         try:
-            previous=last_auto_scan_cycle
-            if previous and previous.get("ts"):
-                try:
-                    last_time=datetime.fromisoformat(previous["ts"].replace("Z","+00:00"))
-                    age=(datetime.now(timezone.utc)-last_time).total_seconds()
-                    remaining=settings.scan_interval_seconds-age
-                    if remaining>0:
-                        await asyncio.sleep(remaining)
-                        continue
-                except (TypeError,ValueError):
-                    pass
             cycle=await asyncio.to_thread(scan_all_markets)
             global last_auto_scan_alert_fingerprint
             failed=[item for item in cycle.get("markets",[]) if item.get("errors",0)>0]
@@ -187,7 +188,8 @@ async def auto_scan_loop():
                 await asyncio.to_thread(notify,"QUANTFORGE: automatic scan cycle failed. Check operations diagnostics.")
             except Exception as alert_error:
                 store.log("telegram_error",{"source":"auto_scan_loop","error":str(alert_error)})
-        await asyncio.sleep(settings.scan_interval_seconds)
+        elapsed=loop.time()-cycle_started
+        await asyncio.sleep(max(1.0,settings.scan_interval_seconds-elapsed))
 
 @asynccontextmanager
 async def lifespan(app):
