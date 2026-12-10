@@ -105,12 +105,13 @@ def evaluate_experiments(market_data, symbols, market, timeframe, initial_balanc
             except Exception as exc:
                 symbol_results.append({"symbol":symbol,"error":str(exc)})
         valid=[x for x in symbol_results if "error" not in x]
-        enough=bool(valid) and all(x["candidate"]["trades"]>=8 for x in valid)
-        improved=bool(valid) and all(
+        coverage_complete=bool(symbols[:5]) and len(valid)==len(symbols[:5])
+        enough=coverage_complete and all(x["candidate"]["trades"]>=8 for x in valid)
+        improved=coverage_complete and all(
             x["candidate"]["return_pct"]>x["baseline"]["return_pct"] and
             x["candidate"]["max_drawdown"]<=x["baseline"]["max_drawdown"]+0.01 and
             x["candidate"]["expectancy"]>0 for x in valid)
-        robust=bool(valid) and all(x["candidate"]["trades"]>=30 for x in valid)
+        robust=coverage_complete and all(x["candidate"]["trades"]>=30 for x in valid)
         status="candidate_only"
         if enough and improved and robust:
             status="eligible_for_human_review"
