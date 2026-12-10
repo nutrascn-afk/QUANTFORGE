@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
 from threading import RLock
-from fastapi import FastAPI,HTTPException
+from fastapi import FastAPI,HTTPException,Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
@@ -127,7 +127,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
  return {"results":results,"state":broker.state()}
 
 @app.post("/api/scan")
-def scan(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",timeframe:str="1h"):
+def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
  with broker_lock:return _scan_impl(symbols,market,timeframe)
 
 @app.post("/api/pause")
