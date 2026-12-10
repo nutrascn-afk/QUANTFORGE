@@ -115,6 +115,8 @@ The Quant Research Lab now includes a portfolio-level historical risk report:
 
 The same lab includes research-only candidate analysis for 20-bar momentum, OLS pairs-reversion z-scores, and ATR-sized adaptive grid levels. These candidates are deliberately **not connected to automatic entries**. Pairs z-scores do not establish cointegration, and grid levels do not model inventory, queue position, funding, or fills.
 
+The dashboard's Paper Execution Simulator estimates market/limit fills, participation-capped partial quantities, top-of-book spread when available, volatility/range-based slippage and market impact, and fees. It records estimates for audit but never submits or queues an order. OHLCV cannot model queue position, hidden liquidity, routing, or guaranteed fills.
+
 The predictive logistic model now uses chronological train/calibration/test partitions, Platt calibration, reliability bins, Brier score, a simple momentum benchmark, and feature Population Stability Index drift diagnostics. Calibrated probabilities are still experimental and can decay when market regimes change.
 
 ## Operations, market data and persistence
