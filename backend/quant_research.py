@@ -345,6 +345,15 @@ def predictive_direction_model(frame, horizon=5):
     momentum_index=list(features.columns).index("return_20")
     momentum_prediction=(x[test_start:,momentum_index]>0).astype(float)
     momentum_accuracy=float((momentum_prediction==test_y).mean())
+    logistic_vote=1.0 if probability>=0.5 else 0.0
+    momentum_vote=1.0 if float(current.iloc[-1]["return_20"])>0 else 0.0
+    logistic_skill=max(0.0,accuracy-0.5)
+    momentum_skill=max(0.0,momentum_accuracy-0.5)
+    skill_total=logistic_skill+momentum_skill
+    logistic_weight=logistic_skill/skill_total if skill_total>1e-9 else 0.5
+    momentum_weight=1.0-logistic_weight
+    ensemble_score=logistic_weight*logistic_vote+momentum_weight*momentum_vote
+    ensemble_direction="up" if ensemble_score>=0.55 else "down" if ensemble_score<=0.45 else "mixed"
     drift_rows=[]
     reference=x[:calibration_start]
     recent=x[-min(60,len(x)):]
@@ -373,6 +382,11 @@ def predictive_direction_model(frame, horizon=5):
         "model_comparison":{"logistic_calibrated_accuracy":round(accuracy,4),
             "simple_momentum_accuracy":round(momentum_accuracy,4),
             "momentum_baseline":"sign of 20-bar return; not a calibrated probability"},
+        "research_ensemble":{"direction":ensemble_direction,"directional_score":round(ensemble_score,4),
+            "weights":{"logistic":round(logistic_weight,4),"momentum":round(momentum_weight,4)},
+            "holdout_accuracies":{"logistic":round(accuracy,4),"momentum":round(momentum_accuracy,4)},
+            "weighting":"Normalized positive out-of-sample accuracy skill above 50%; equal weights when neither model shows positive skill.",
+            "warning":"Directional research ensemble only; score is not a probability and is not connected to trade execution."},
         "calibration_bins":bins,"calibration_status":"platt_calibrated_chronological_holdout",
         "drift":{"status":drift_status,"mean_population_stability_index":round(drift_score,4),
                  "features":drift_rows,"window_samples":int(len(recent))},
