@@ -11,6 +11,7 @@ class Signal:
     confidence:float
     strategy:str
     reason:str
+    market:str="crypto"
 
 def generate_signal(frame,symbol,fast=20,slow=50):
     data=validate_ohlcv(frame)
