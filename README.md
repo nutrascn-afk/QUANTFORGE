@@ -1,45 +1,52 @@
 # QUANTFORGE
 
-Motor cuantitativo **exclusivamente de paper trading** con datos de mercado de solo lectura, backtesting reproducible, gestión de riesgo, persistencia SQLite y dashboard web.
+Motor cuantitativo de **paper trading exclusivamente**: escaneo de varios mercados, tres estrategias, backtesting, control de riesgo, registro de eventos SQLite, dashboard web, noticias RSS, asesor IA opcional y control Telegram opcional.
 
-> **Seguridad:** QUANTFORGE no envía órdenes reales ni solicita claves privadas de brokers. La ejecución está simulada y el modo real está bloqueado por diseño. No hay promesa de rentabilidad. Los datos gratuitos pueden retrasarse, faltar o cambiar de disponibilidad.
+> **Seguridad:** no existe adaptador de órdenes reales. La aplicación exige `PAPER_MODE=true` y rechaza `LIVE_TRADING_ENABLED=true`. No introduzcas claves privadas de brokers. No hay promesa de rentabilidad.
 
-## Requisitos
-- Python 3.11+
-- Node.js 20+ (solo para desarrollo del dashboard)
+## Requisitos e inicio
+Python 3.11+.
 
-## Inicio rápido
 ```bash
 python -m venv .venv
 # Windows: .venv\\Scripts\\activate
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn backend.main:app --reload
+uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
-Abre `http://127.0.0.1:8000`. La interfaz está servida por FastAPI. Documentación API: `/docs`.
+Abre `http://127.0.0.1:8000`; documentación API en `/docs`.
 
-## Fuentes
-- Cripto: velas públicas OHLCV mediante CCXT (Binance spot, solo lectura).
-- Acciones, ETF, índices, divisas y materias primas: Yahoo Finance mediante `yfinance`; cobertura y retraso dependen del símbolo.
-- Si un proveedor no devuelve datos válidos, el sistema devuelve un error explícito; nunca rellena cotizaciones reales con datos inventados.
-- El backtest usa datos históricos suministrados o descargados y aplica comisión, spread y deslizamiento configurables.
+## Mercados y datos
+- Cripto: velas OHLCV públicas con CCXT/Binance spot.
+- Acciones, ETF, índices, forex y materias primas: Yahoo Finance vía yfinance. Los tickers y la cobertura dependen del proveedor.
+- Los conectores son de solo lectura. Si no hay datos válidos, se devuelve un error; no se generan cotizaciones ficticias.
+- Los datos gratuitos pueden retrasarse, limitarse o sufrir interrupciones. No equivalen a ticks ni a profundidad de mercado.
 
-## Controles de riesgo
-- Tamaño de posición basado en riesgo porcentual y distancia ATR.
-- Límites de exposición, pérdida diaria y drawdown.
-- Stop y objetivo calculados antes de abrir una posición.
-- Simulador con comisiones, spread y slippage; posiciones y operaciones persistidas en SQLite.
-- Circuit breaker al alcanzar límites de pérdida.
+## Estrategias incluidas
+- Tendencia: cruce EMA 20/50 con filtro RSI.
+- Ruptura: canal Donchian de 20 velas con confirmación de volumen.
+- Reversión a la media: bandas de Bollinger y RSI extremo.
+La señal se calcula con velas ya cerradas; el escáner elige la señal con mayor confianza heurística. Esa confianza no es una probabilidad calibrada.
+
+## Riesgo y simulación
+- Tamaño por riesgo porcentual y distancia al stop ATR.
+- Límite de exposición, pérdida diaria y drawdown.
+- Comisión, spread y deslizamiento configurables.
+- Stops/objetivos simulados y bloqueo de nuevas entradas al alcanzar los límites.
+- El broker y las posiciones en memoria se reinician al reiniciar el proceso. SQLite conserva un registro de eventos, señales y backtests; no persiste el estado del broker todavía.
+
+## IA, noticias y Telegram
+- Sin IA externa: explicación determinista local disponible.
+- Ollama opcional: configura `OLLAMA_URL` y `OLLAMA_MODEL`; si falla, se usa el fallback local.
+- RSS: el endpoint `/api/news` lee el feed público configurado en `backend/news.py`.
+- Telegram opcional: configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`; inicia el controlador en otra terminal con `python -m telegram_bot.control`. Comandos: `/status`, `/positions`, `/pause`, `/resume`, `/help`.
 
 ## Pruebas
 ```bash
-pytest -q
+python -m pytest -q
 ```
-La CI ejecuta pruebas unitarias en Python 3.11 y 3.12. Los tests usan series sintéticas deterministas para que sean reproducibles; la comprobación de proveedores reales es una tarea de smoke-test opcional y no condiciona la CI.
+GitHub Actions ejecuta pruebas unitarias en Python 3.11 y 3.12. Los tests usan series sintéticas reproducibles para validar indicadores, sizing, contabilidad simulada, backtest determinista y bloqueo del modo real. Las llamadas a proveedores reales no se ejecutan en CI porque su disponibilidad/rate limits no son deterministas.
 
-## Configuración
-Copia `.env.example` a `.env`. No introduzcas credenciales privadas de exchanges. `PAPER_MODE=true` es obligatorio; `LIVE_TRADING_ENABLED=true` provoca un error al arrancar.
-
-## Limitaciones
-No es HFT, no sustituye un broker, no garantiza datos tick/order-book ni rentabilidad. No uses resultados de backtest como predicción. Antes de confiar en una estrategia, revisa cobertura, sesgo de supervivencia, sobreajuste, periodos fuera de muestra y costes reales.
+## Límites importantes
+No es HFT ni software de producción, no garantiza cobertura universal, datos en tiempo real ni rentabilidad. El backtest actual es una simulación simplificada (principalmente posiciones largas y ejecución al cierre de vela), no modela profundidad, financiación, liquidaciones ni todos los gaps intrabar. Evalúa fuera de muestra y con costes conservadores antes de extraer conclusiones. Nunca conectes órdenes reales.
