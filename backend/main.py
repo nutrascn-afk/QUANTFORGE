@@ -22,6 +22,8 @@ from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .quant_research import multi_timeframe_analysis,trade_review,portfolio_allocation
+from .research_lab import (monte_carlo_trade_paths,walk_forward_validation,
+    train_direction_baseline,stress_test_positions,portfolio_risk_metrics)
 from .telegram import notify
 
 settings.validate()
@@ -200,6 +202,12 @@ class AllocationRequest(BaseModel):
  symbols:list[str]=Field(min_length=2,max_length=20)
  timeframe:str="1h"
 
+class ResearchModelRequest(BaseModel):
+ symbol:str="BTC/USD"
+ market:str="crypto"
+ timeframe:str="1h"
+ limit:int=Field(500,ge=120,le=2000)
+
 @app.get("/",response_class=HTMLResponse)
 def home():
  p=static_dir/"index.html"
@@ -292,6 +300,49 @@ def portfolio_allocation_preview(req:AllocationRequest):
  result=portfolio_allocation(frames)
  result.update({"market":req.market,"timeframe":req.timeframe,"requested_symbols":req.symbols,
                 "data_errors":errors,"advisory_only":True})
+ return result
+
+
+@app.post("/api/research/direction-model")
+def direction_model(req:ResearchModelRequest):
+ try:
+  frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
+  result=train_direction_baseline(frame)
+  result.update({"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe})
+  store.log("research_direction_model",{"symbol":req.symbol,"market":req.market,"result":result})
+  return result
+ except Exception as exc:raise HTTPException(502,f"Research model could not run: {exc}")
+
+@app.post("/api/research/walk-forward")
+def walk_forward(req:ResearchModelRequest):
+ try:
+  frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
+  result=walk_forward_validation(frame,settings.initial_balance,settings.fee_rate,
+      settings.spread_bps,settings.slippage_bps,settings.risk_per_trade)
+  result.update({"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe})
+  store.log("research_walk_forward",{"symbol":req.symbol,"market":req.market,"result":result})
+  return result
+ except Exception as exc:raise HTTPException(502,f"Walk-forward validation could not run: {exc}")
+
+@app.get("/api/research/monte-carlo")
+def research_monte_carlo():
+ with broker_lock:trades=list(broker.trades)
+ return monte_carlo_trade_paths(trades,broker.initial_balance)
+
+@app.get("/api/research/stress-test")
+def research_stress_test():
+ with broker_lock:
+  positions=[{"side":p.side,"entry":p.entry,"quantity":p.quantity} for p in broker.positions.values()]
+ return stress_test_positions(positions)
+
+@app.post("/api/research/portfolio-risk")
+def research_portfolio_risk(req:AllocationRequest):
+ frames={};errors={}
+ for symbol in req.symbols:
+  try:frames[symbol]=market_data.candles(symbol,req.market,req.timeframe,300)
+  except Exception as exc:errors[symbol]=str(exc)
+ result=portfolio_risk_metrics(frames)
+ result.update({"market":req.market,"timeframe":req.timeframe,"data_errors":errors,"advisory_only":True})
  return result
 
 @app.get("/api/events")
