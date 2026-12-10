@@ -44,7 +44,16 @@ async def lifespan(app):
             with suppress(asyncio.CancelledError):
                 await task
 app=FastAPI(title="QUANTFORGE",version="1.2.0",lifespan=lifespan)
-app.add_middleware(CORSMiddleware,allow_origins=list(settings.cors_origins),allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Content-Type"])
+app.add_middleware(CORSMiddleware,allow_origins=list(settings.cors_origins),allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Content-Type","Authorization"])
+@app.middleware("http")
+async def protect_api(request:Request,call_next):
+ if request.url.path.startswith("/api/") and request.url.path!="/api/health" and request.method!="OPTIONS":
+  expected=settings.api_access_token
+  supplied=request.headers.get("authorization","")
+  if expected and not hmac.compare_digest(supplied,"Bearer "+expected):
+   from fastapi.responses import JSONResponse
+   return JSONResponse({"detail":"Valid API access token required."},status_code=401)
+ return await call_next(request)
 static_dir=Path(__file__).parent.parent/"frontend"
 if static_dir.exists():app.mount("/static",StaticFiles(directory=static_dir),name="static")
 
