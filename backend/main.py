@@ -163,7 +163,7 @@ async def ai_experiments_now():
     if store.daily_review_summary(limit=200).get("closed_trades",0)<10:
         raise HTTPException(409,"At least 10 closed paper trades are required before experiments.")
     previous=last_ai_experiment_cycle()
-    if previous and previous.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
+    if previous and previous.get("status")=="completed" and previous.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
         return previous
     try:
         return await run_ai_experiment_cycle()
