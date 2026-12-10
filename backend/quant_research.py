@@ -90,18 +90,18 @@ def portfolio_allocation(frames,max_weight=.25):
             "method":"Capped inverse 60-bar realized volatility; equal currency units assumed.",
             "warning":"Research weights only; not an order or investment recommendation."}
 
-def trade_review(trades):
+def trade_review(trades,initial_balance=10000.0):
     rows=[t for t in (trades or []) if isinstance(t,dict) and math.isfinite(_num(t.get("pnl"),float("nan")))]
     if not rows:return {"status":"insufficient_data","closed_trades":0,"expectancy":None}
     pnl=[_num(t.get("pnl")) for t in rows];wins=[v for v in pnl if v>0];losses=[v for v in pnl if v<0]
-    gross_win=sum(wins);gross_loss=abs(sum(losses));equity=peak=100.0;max_dd=0.0;streak=longest=0
+    gross_win=sum(wins);gross_loss=abs(sum(losses));equity=peak=max(_num(initial_balance,10000.0),1e-12);max_dd=0.0;streak=longest=0
     for value in pnl:
         equity+=value;peak=max(peak,equity);max_dd=max(max_dd,(peak-equity)/max(peak,1e-12))
         streak=streak+1 if value<0 else 0;longest=max(longest,streak)
     return {"status":"complete" if len(rows)>=30 else "small_sample","closed_trades":len(rows),
             "win_rate":round(len(wins)/len(rows),4),"expectancy":round(sum(pnl)/len(pnl),4),
             "profit_factor":round(gross_win/gross_loss,3) if gross_loss else None,
-            "max_drawdown_on_trade_pnl":round(max_dd,4),"longest_loss_streak":longest,
+            "max_drawdown_on_trade_pnl":round(max_dd,4),"net_return_pct":round(sum(pnl)/max(_num(initial_balance,10000.0),1e-12)*100,3),"longest_loss_streak":longest,
             "note":"Trade-sequence metrics; sample size and chronological order matter."}
 
 def multi_timeframe_analysis(frames_by_timeframe):
