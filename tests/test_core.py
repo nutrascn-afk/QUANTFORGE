@@ -27,7 +27,7 @@ def test_paper_broker_fees_and_margin_accounting():
  b=PaperBroker(balance=10000,fee_rate=.001,spread_bps=0,slippage_bps=0)
  s=Signal("TEST","long",100,95,115,.7,"test","unit")
  assert b.open(s)["opened"] and b.cash<10000
- closed=b.close("TEST",110);assert closed["closed"] and closed["pnl"]>0
+ closed=b.close("TEST",110);assert closed["closed"] and closed["pnl"]>0 and closed["strategy"]=="test"
  assert b.cash>10000 and not b.state()["open_positions"]
 
 def test_duplicate_position_is_blocked():
