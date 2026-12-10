@@ -678,21 +678,22 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
        open_positions=open_positions_snapshot,trade_history=trade_history_snapshot,timeframe=timeframe,
        fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps,
        order_book=order_book,macro_context=dict(macro_context_cache))
-   for stage in analysis.get("pipeline",[]):
-    if stage["agent"]=="order_flow" and stage.get("status")!="complete":
-     previous=agent_last_runs.get("order_flow")
-     if previous and previous.get("status")=="complete":continue
-    agent_last_runs[stage["agent"]]={"status":stage.get("status"),"detail":stage.get("detail"),
-        "ts":datetime.now(timezone.utc).isoformat()}
-   latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
-       "ts":datetime.now(timezone.utc).isoformat(),
-       "data_as_of":completed_bar_as_of(frame).isoformat(),
-       "data_age_seconds":round(max(0.0,(datetime.now(timezone.utc)-completed_bar_as_of(frame)).total_seconds()),1),
-       "selected_signal":analysis.get("selected_signal"),
-       "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
-       "gate":analysis.get("specialist_gate",{})}
-   latest_research_frames[symbol]=frame
-   supervisor_closed=False
+   with research_lock:
+    for stage in analysis.get("pipeline",[]):
+     if stage["agent"]=="order_flow" and stage.get("status")!="complete":
+      previous=agent_last_runs.get("order_flow")
+      if previous and previous.get("status")=="complete":continue
+     agent_last_runs[stage["agent"]]={"status":stage.get("status"),"detail":stage.get("detail"),
+         "ts":datetime.now(timezone.utc).isoformat()}
+    latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
+        "ts":datetime.now(timezone.utc).isoformat(),
+        "data_as_of":completed_bar_as_of(frame).isoformat(),
+        "data_age_seconds":round(max(0.0,(datetime.now(timezone.utc)-completed_bar_as_of(frame)).total_seconds()),1),
+        "selected_signal":analysis.get("selected_signal"),
+        "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
+        "gate":analysis.get("specialist_gate",{})}
+    latest_research_frames[symbol]=frame
+    supervisor_closed=False
    closed=None
    selected=analysis["selected_signal"]
    item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":None}
