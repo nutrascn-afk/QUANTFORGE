@@ -121,6 +121,7 @@ The predictive logistic model now uses chronological train/calibration/test part
 
 - `GET /api/operations` exposes paper-only mode, autorun, scan cycle coverage, specialist execution telemetry, Supabase status, configured Gemini key count, and recent errors. It also reports Render's deployed branch and commit SHA so the running service can be compared with the merged GitHub revision.
 - `GET /api/research/strategies` exposes research-only strategy candidates.
+- `POST /api/research/execution-sim` estimates market/limit fills, participation, spread, volatility slippage, impact and fees from the last completed candle and optional public crypto top-of-book. It never submits or queues an order.
 - `GET /api/portfolio/history` returns persistent portfolio snapshots captured at the end of each market scan. The dashboard still samples live valuation every 10 seconds while open; the persistent history is at scan cadence, not a 10-second tick archive.
 - Scan execution is serialized separately from broker state mutations, so public market downloads no longer hold the broker lock. Cloud persistence calls are made after releasing the broker lock.
 - The last completed all-market scan is restored from the event log after restart; autorun waits only the remaining interval instead of immediately repeating a just-completed cycle.
