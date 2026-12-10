@@ -15,7 +15,7 @@ def test_market_regime_returns_known_label():
     assert result["regime"]=="bullish"
 
 def test_anomaly_detection_flags_extreme_return():
-    values=[100.0]*49+[150.0]
+    values=[100.0]*49+[150.0,150.0]
     f=frame_from_close(values)
     result=anomaly_detection(f)
     assert result["status"]=="complete"

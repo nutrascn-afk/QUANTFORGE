@@ -16,11 +16,12 @@ def _finite(value, default=0.0):
         return default
 
 def market_regime(frame):
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce").dropna()
     if len(close)<55:return {"status":"insufficient_data","regime":"unknown","confidence":0.0,"detail":"At least 55 closes required."}
     fast=close.ewm(span=20,adjust=False).mean()
     slow=close.ewm(span=50,adjust=False).mean()
-    atr=(pd.to_numeric(frame["high"])-pd.to_numeric(frame["low"])).rolling(14).mean().iloc[-1]
+    atr=(pd.to_numeric(data["high"])-pd.to_numeric(data["low"])).rolling(14).mean().iloc[-1]
     gap=(_finite(fast.iloc[-1])- _finite(slow.iloc[-1]))/max(_finite(atr),1e-12)
     slope=(_finite(slow.iloc[-1])-_finite(slow.iloc[-6]))/max(_finite(atr),1e-12)
     if gap>0.35 and slope>0.08: regime="bullish"
@@ -30,8 +31,9 @@ def market_regime(frame):
     return {"status":"complete","regime":regime,"confidence":round(confidence,3),"ema_gap_atr":round(gap,3),"slow_slope_atr":round(slope,3)}
 
 def anomaly_detection(frame):
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
-    volume=pd.to_numeric(frame["volume"],errors="coerce").fillna(0)
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce").dropna()
+    volume=pd.to_numeric(data["volume"],errors="coerce").fillna(0)
     if len(close)<30 or len(volume)<30:return {"status":"insufficient_data","anomaly":False,"detail":"At least 30 candles required."}
     returns=close.pct_change().dropna()
     baseline=returns.iloc[:-1].tail(100)
@@ -48,7 +50,8 @@ def anomaly_detection(frame):
 def correlation_analysis(frames):
     returns={}
     for symbol,frame in (frames or {}).items():
-        close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+        data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+        close=pd.to_numeric(data["close"],errors="coerce").dropna()
         if len(close)>=4: returns[symbol]=close.pct_change().dropna().tail(100).reset_index(drop=True)
     pairs=[]
     names=list(returns)
@@ -93,14 +96,22 @@ def sentiment_analysis(items):
             "detail":"Lexicon-based headline sentiment; small or biased RSS samples are unreliable."}
 
 def position_supervisor(position,frame,selected_signal=None):
-    if frame is None or len(frame)<55:return {"status":"insufficient_data","action":"hold","reason":"Not enough candles to supervise."}
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
-    fast=close.ewm(span=20,adjust=False).mean();slow=close.ewm(span=50,adjust=False).mean()
-    adverse=(position.side=="long" and fast.iloc[-1]<slow.iloc[-1]) or (position.side=="short" and fast.iloc[-1]>slow.iloc[-1])
-    opposite=bool(selected_signal and selected_signal.get("side") and selected_signal["side"]!=position.side)
-    action="review_exit" if adverse or opposite else "hold"
+    if frame is None or len(frame)<56:
+        return {"status":"insufficient_data","action":"hold","reason":"Not enough completed candles to supervise.","automatic_close":False}
+    close=pd.to_numeric(frame["close"],errors="coerce").dropna().iloc[:-1]
+    if len(close)<55:
+        return {"status":"insufficient_data","action":"hold","reason":"Not enough completed candles to supervise.","automatic_close":False}
+    fast=close.ewm(span=20,adjust=False).mean()
+    slow=close.ewm(span=50,adjust=False).mean()
+    side=position.side if hasattr(position,"side") else position.get("side")
+    adverse=(side=="long" and bool((fast.iloc[-2:]<slow.iloc[-2:]).all())) or (side=="short" and bool((fast.iloc[-2:]>slow.iloc[-2:]).all()))
+    opposite=bool(selected_signal and selected_signal.get("side") and selected_signal["side"]!=side)
+    # Early exit requires two independent confirmations to reduce whipsaw closes.
+    should_close=bool(adverse and opposite)
     reasons=[]
-    if adverse:reasons.append("EMA20/EMA50 alignment turned against position")
+    if adverse:reasons.append("EMA20/EMA50 alignment adverse on two completed candles")
     if opposite:reasons.append("Opposite strategy signal detected")
-    return {"status":"complete","action":action,"reason":"; ".join(reasons) if reasons else "No early-exit condition detected.",
-            "automatic_close":False,"note":"Advisory only. Existing stop-loss and take-profit remain authoritative."}
+    return {"status":"complete","action":"close" if should_close else "review_exit" if adverse or opposite else "hold",
+            "reason":"; ".join(reasons) if reasons else "No early-exit condition detected.",
+            "automatic_close":should_close,
+            "note":"Paper-only early exit requires both persistent adverse EMA alignment and an opposing strategy signal; stop-loss and take-profit remain active."}
