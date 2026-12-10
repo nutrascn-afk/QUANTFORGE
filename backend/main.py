@@ -21,6 +21,7 @@ from .backtest import run_backtest
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
+from .quant_research import multi_timeframe_analysis,trade_review,portfolio_allocation
 from .telegram import notify
 
 settings.validate()
@@ -189,6 +190,16 @@ class DecisionSupportRequest(BaseModel):
  signals:list[dict]
  context:str=""
 
+class MultiTimeframeRequest(BaseModel):
+ symbol:str="BTC/USD"
+ market:str="crypto"
+ timeframes:list[str]=Field(default_factory=lambda:["15m","1h","1d"],min_length=1,max_length=4)
+
+class AllocationRequest(BaseModel):
+ market:str="crypto"
+ symbols:list[str]=Field(min_length=2,max_length=20)
+ timeframe:str="1h"
+
 @app.get("/",response_class=HTMLResponse)
 def home():
  p=static_dir/"index.html"
@@ -253,6 +264,36 @@ def autorun_status():
          "scan_scope":"all_markets","markets":{market:symbols for market,symbols in universe.items()},
          "total_symbols":sum(len(symbols) for symbols in universe.values())}
 
+
+@app.post("/api/analysis/multi-timeframe")
+def multi_timeframe(req:MultiTimeframeRequest):
+ allowed={"15m","1h","1d"}
+ if len(set(req.timeframes))!=len(req.timeframes) or any(t not in allowed for t in req.timeframes):
+  raise HTTPException(400,"Use unique timeframes from 15m, 1h, 1d.")
+ frames={};errors={}
+ for timeframe in req.timeframes:
+  try:frames[timeframe]=market_data.candles(req.symbol,req.market,timeframe,300)
+  except Exception as exc:errors[timeframe]=str(exc)
+ result=multi_timeframe_analysis(frames)
+ result.update({"symbol":req.symbol,"market":req.market,"errors":errors,"advisory_only":True})
+ return result
+
+@app.get("/api/performance/analytics")
+def performance_analytics():
+ with broker_lock:trades=list(broker.trades)
+ return trade_review(trades)
+
+@app.post("/api/portfolio/allocation")
+def portfolio_allocation_preview(req:AllocationRequest):
+ frames={};errors={}
+ for symbol in req.symbols:
+  try:frames[symbol]=market_data.candles(symbol,req.market,req.timeframe,300)
+  except Exception as exc:errors[symbol]=str(exc)
+ result=portfolio_allocation(frames)
+ result.update({"market":req.market,"timeframe":req.timeframe,"requested_symbols":req.symbols,
+                "data_errors":errors,"advisory_only":True})
+ return result
+
 @app.get("/api/events")
 def events(limit:int=50):return store.recent(max(1,min(limit,200)))
 
@@ -267,18 +308,30 @@ async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
 
 @app.get("/api/agents")
 def agent_status():
- return {"total":10,"agents":[
+ agents=[
   {"id":"market_validation","name":"Market Validation","status":"active","mode":"automatic"},
   {"id":"strategy_ensemble","name":"Strategy Ensemble","status":"active","mode":"automatic"},
+  {"id":"strategy_router","name":"Strategy Router","status":"active","mode":"automatic"},
   {"id":"risk_review","name":"Risk Review","status":"active","mode":"automatic"},
   {"id":"market_regime","name":"Market Regime","status":"active","mode":"automatic"},
   {"id":"anomaly_detection","name":"Anomaly Detection","status":"active","mode":"automatic"},
   {"id":"correlation_analysis","name":"Correlation Analysis","status":"active","mode":"automatic"},
   {"id":"news_analysis","name":"News Analysis","status":"active","mode":"automatic"},
   {"id":"sentiment_analysis","name":"Sentiment Analysis","status":"active","mode":"automatic"},
-  {"id":"position_supervisor","name":"Position Supervisor","status":"active","mode":"advisory_only"},
-  {"id":"ai_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand"}
- ],"safety":"paper-only; specialist outputs do not bypass broker risk controls"}
+  {"id":"position_supervisor","name":"Position Supervisor","status":"active","mode":"dual_confirmation_paper_exit"},
+  {"id":"volatility_forecast","name":"Volatility Forecast","status":"active","mode":"automatic_estimate"},
+  {"id":"liquidity_proxy","name":"Liquidity Proxy","status":"active","mode":"automatic_proxy_only"},
+  {"id":"pattern_recognition","name":"Pattern Recognition","status":"active","mode":"automatic"},
+  {"id":"execution_quality","name":"Execution Quality","status":"active","mode":"automatic_estimate"},
+  {"id":"black_swan_risk","name":"Black Swan Risk","status":"active","mode":"automatic_heuristic"},
+  {"id":"portfolio_allocation","name":"Portfolio Allocation","status":"active","mode":"automatic_advisory"},
+  {"id":"trade_review","name":"Trade Review","status":"active","mode":"automatic"},
+  {"id":"multi_timeframe","name":"Multi-Timeframe Analysis","status":"active","mode":"on_demand"},
+  {"id":"gemini_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand"},
+  {"id":"order_flow","name":"Order Flow","status":"unavailable","mode":"requires_trade_tape_or_order_book"}
+ ]
+ return {"total":len(agents),"active":sum(a["status"]=="active" for a in agents),"agents":agents,
+         "safety":"paper-only; proxy and advisory agents never override broker risk controls"}
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
@@ -365,13 +418,16 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
-   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions)
-   # Existing hard stop and target remain authoritative; specialist exit suggestions are advisory.
+   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions,closed_trades=broker.trades[-200:],execution_costs={"fee_rate":settings.fee_rate,"spread_bps":settings.spread_bps,"slippage_bps":settings.slippage_bps})
+   # Hard stop/target first; the supervisor may close a paper position only on dual confirmation.
    if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    else:closed=None
+   supervision=analysis.get("specialists",{}).get("position_supervisor",{})
+   if not closed and symbol in broker.positions and supervision.get("automatic_exit_eligible"):
+    closed=broker.close(symbol,float(frame.close.iloc[-2]),"supervisor_early_exit")
    selected=analysis["selected_signal"]
    item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":closed}
-   if selected:
+   if selected and not closed:
     store.log("signal",item)
     gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
     if not gate.get("allowed",True):
@@ -392,7 +448,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  persist_broker_state()
- return {"results":results,"state":broker.state(),"agent_count":10}
+ return {"results":results,"state":broker.state(),"agent_count":18}
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
