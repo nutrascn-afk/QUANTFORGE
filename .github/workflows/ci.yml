@@ -1,4 +1,4 @@
-name: QUANTFORGE CI - final audited build
+name: QUANTFORGE CI - final multi-market verification
 on:
   push:
     branches: [main]
