@@ -22,6 +22,7 @@ class Settings:
     scan_symbols: tuple = tuple(s.strip() for s in os.getenv("SCAN_SYMBOLS","BTC/USD,ETH/USD,SOL/USD").split(",") if s.strip())
     scan_market: str = os.getenv("SCAN_MARKET","crypto")
     scan_timeframe: str = os.getenv("SCAN_TIMEFRAME","1h")
+    cors_origins: tuple = tuple(s.strip() for s in os.getenv("CORS_ORIGINS","https://nutrascn-afk.github.io,http://localhost:8000,http://127.0.0.1:8000").split(",") if s.strip())
 
     def validate(self):
         if not self.paper_mode or self.live_trading_enabled:
