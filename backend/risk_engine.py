@@ -96,11 +96,15 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
             losses = -portfolio_returns.to_numpy(dtype=float)
             losses = losses[np.isfinite(losses)]
             if len(losses) >= 60:
-                for confidence in (0.95, 0.99):
-                    q = float(np.quantile(losses, confidence))
-                    tail = losses[losses >= q]
-                    var_results[f"historical_var_{int(confidence*100)}"] = round(max(0.0, q), 6)
-                    var_results[f"historical_es_{int(confidence*100)}"] = round(max(0.0, float(tail.mean()) if len(tail) else q), 6)
+                q95 = float(np.quantile(losses, 0.95))
+                tail95 = losses[losses >= q95]
+                var_results["historical_var_95"] = round(max(0.0, q95), 6)
+                var_results["historical_es_95"] = round(max(0.0, float(tail95.mean()) if len(tail95) else q95), 6)
+                if len(losses) >= 250:
+                    q99 = float(np.quantile(losses, 0.99))
+                    tail99 = losses[losses >= q99]
+                    var_results["historical_var_99"] = round(max(0.0, q99), 6)
+                    var_results["historical_es_99"] = round(max(0.0, float(tail99.mean()) if len(tail99) else q99), 6)
                 var_results["observations"] = int(len(losses))
                 var_results["worst_one_bar_loss"] = round(max(0.0,float(np.max(losses))),6)
                 corr = matrix.corr()
@@ -111,6 +115,8 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
                 ][:45]
     if var_results["observations"] < 60:
         warnings.append("Historical VaR/ES unavailable: at least 60 aligned return observations for every open position are required.")
+    elif var_results["observations"] < 250:
+        warnings.append("99% VaR/ES unavailable: at least 250 aligned one-bar observations are required; 95% estimates are still limited-sample.")
 
     return {
         "status": "historical_risk" if var_results["observations"] >= 60 else "exposure_only",
@@ -127,6 +133,7 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
         "historical_var_99": var_results["historical_var_99"],
         "historical_es_99": var_results["historical_es_99"],
         "observations": var_results["observations"],
+        "var_99_minimum_observations": 250,
         "worst_observed_one_bar_loss": var_results["worst_one_bar_loss"],
         "bar_intervals": bar_intervals,
         "return_horizon": "One source candle/bar. Asset bar intervals are listed separately; VaR is calculated only on aligned timestamps.",
