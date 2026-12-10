@@ -65,7 +65,7 @@ class AgentPipeline:
             stages.append({"agent":"trade_review","status":review["status"],"detail":f"{review.get('closed_trades',0)} closed trades in sample","result":review})
             black_swan=black_swan_risk(anomaly,news)
             stages.append({"agent":"black_swan","status":black_swan["status"],"detail":black_swan["level"],"result":black_swan})
-            risk=risk_throttle(volatility,anomaly,black_swan)
+            risk=risk_throttle(volatility,anomaly,black_swan,trade_history)
             stages[2]["detail"]="Hard broker limits plus volatility/event risk throttle: "+risk["reason"]
             stages.append({"agent":"ai_decision_support","status":"configured_on_demand","detail":"Gemini is called only when requested; no AI request is sent on every scan."})
             gate_reasons=[]
