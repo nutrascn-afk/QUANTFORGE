@@ -38,10 +38,13 @@ class SupabasePersistence:
         if not self.enabled:
             return None
         response = self._request("GET", "quantforge_state",
-                                 params={"id": "eq.paper", "select": "state", "limit": "1"})
+                                 params={"id": "eq.paper", "select": "state,updated_at", "limit": "1"})
         rows = response.json()
         self.restored = bool(rows)
-        return rows[0]["state"] if rows else None
+        if rows:
+            self.last_saved_at = rows[0].get("updated_at")
+            return rows[0]["state"]
+        return None
 
     def save_state(self, state):
         if not self.enabled:
@@ -70,14 +73,16 @@ class SupabasePersistence:
             start = len(events)
             end = min(start + page_size, limit) - 1
             response = self._request("GET", "quantforge_events",
-                                     params={"select": "event_key,ts,kind,payload",
-                                             "order": "ts.asc"},
+                                     params={"select": "id,event_key,ts,kind,payload",
+                                             "order": "id.desc"},
                                      headers={"Range": f"{start}-{end}"})
             page = response.json()
             events.extend(page)
             if len(page) < (end - start + 1):
                 break
-        return events[:limit]
+        # Restore the newest bounded history, but replay it chronologically.
+        events.sort(key=lambda item: int(item.get("id", 0)))
+        return events[-limit:]
 
     def status(self):
         return {"enabled": self.enabled, "restored": self.restored,
