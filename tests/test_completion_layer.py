@@ -72,3 +72,12 @@ def test_pairs_candidate_requires_aligned_history_and_discloses_limits():
     assert result["status"] in {"candidate", "no_signal"}
     assert result["observations"] >= 80
     assert "cointegration" in result["warning"]
+
+
+def test_yahoo_4h_requests_hourly_data_and_resamples_ohlcv():
+    from backend.market import _resample_ohlcv, _yahoo_interval
+    frame = make_frame(240)
+    hourly = _resample_ohlcv(frame, "4h")
+    assert _yahoo_interval("4h") == "60m"
+    assert 60 <= len(hourly) < len(frame)
+    assert {"open", "high", "low", "close", "volume"} <= set(hourly.columns)
