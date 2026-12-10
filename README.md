@@ -64,8 +64,8 @@ El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueb
 El autorun analiza las listas de los seis mercados (cripto, forex, acciones, ETF, materias primas e índices) de forma secuencial; conserva `SCAN_SYMBOLS` como símbolos adicionales para el mercado indicado en `SCAN_MARKET`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos después de completar cada ciclo. En el plan Free, el tiempo total de descarga de datos puede hacer que un ciclo tarde más de 15 minutos; el alojamiento no garantiza ejecución continua.
 
 ## API principal
-- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
-- `POST /api/scan`, `/api/backtest`, `/api/pause`, `/api/resume`
+- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`, `/api/performance/analytics`, `/api/research/monte-carlo`, `/api/research/stress-test`
+- `POST /api/scan`, `/api/backtest`, `/api/pause`, `/api/resume`, `/api/analysis/multi-timeframe`, `/api/portfolio/allocation`, `/api/research/direction-model`, `/api/research/walk-forward`, `/api/research/portfolio-risk`, `/api/ai/committee`
 
 ## Pruebas
 ```bash
@@ -114,3 +114,8 @@ These tools are diagnostics, not predictive guarantees. Walk-forward and ML metr
 
 
 The **Gemini Committee** is an on-demand four-request workflow: three analytical roles (technical, portfolio risk and adversarial review) plus one synthesis request. It uses the configured Gemini model through the key pool; it is not three independent AI providers. It may consume four model requests per review, returns advisory findings only, and cannot authorize or execute orders.
+
+
+## Market-aware paper positions and cloud health
+
+Each paper position stores its market category so the portfolio valuation fetches marks from the matching provider (for example, a forex position is not valued using the crypto market setting). Existing snapshots without a market field remain compatible and default to crypto. The dashboard's Cloud Persistence panel reports whether Supabase is configured, whether a snapshot was restored, the last successful save timestamp, and the latest connection error. A configured secret alone is not proof of a successful save; check the runtime status after deployment.
