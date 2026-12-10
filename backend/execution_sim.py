@@ -61,7 +61,7 @@ def simulate_execution(frame, side, quantity, order_type="market", limit_price=N
         touched = float(bar.low) <= limit if side == "buy" else float(bar.high) >= limit
         if touched:
             # OHLCV cannot reveal queue position; assume a conservative capped fill at the limit.
-            fill_price = limit
+            fill_price = min(limit, mid) if side == "buy" else max(limit, mid)
             spread_cost = slippage_cost = impact_cost = 0.0
         else:
             fill_quantity = 0.0
