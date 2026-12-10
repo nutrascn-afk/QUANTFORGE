@@ -262,10 +262,10 @@ def order_flow_analysis(order_book, depth_levels=10):
 
 
 def predictive_direction_model(frame, horizon=5):
-    """Small regularized logistic model with chronological holdout and uncalibrated odds."""
+    """Chronological logistic model with a separate Platt calibration window and untouched test fold."""
     import numpy as np
     data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
-    if data is None or len(data)<180:
+    if data is None or len(data)<220:
         return {"status":"insufficient_data","horizon_bars":horizon,"sample_size":0}
     close=pd.to_numeric(data["close"],errors="coerce")
     high=pd.to_numeric(data["high"],errors="coerce")
@@ -275,10 +275,8 @@ def predictive_direction_model(frame, horizon=5):
     ema20=close.ewm(span=20,adjust=False).mean()
     ema50=close.ewm(span=50,adjust=False).mean()
     features=pd.DataFrame({
-        "return_1":returns,
-        "return_5":close.pct_change(5),
-        "return_20":close.pct_change(20),
-        "volatility_20":returns.rolling(20).std(),
+        "return_1":returns,"return_5":close.pct_change(5),
+        "return_20":close.pct_change(20),"volatility_20":returns.rolling(20).std(),
         "ema_gap":(ema20-ema50)/close.replace(0,np.nan),
         "range_pct":(high-low)/close.replace(0,np.nan),
         "volume_change":volume/(volume.rolling(20).median().replace(0,np.nan))-1,
@@ -287,12 +285,17 @@ def predictive_direction_model(frame, horizon=5):
     target=(forward>0).astype(float).where(forward.notna())
     samples=features.join(target.rename("target")).replace([np.inf,-np.inf],np.nan).dropna()
     current=features.replace([np.inf,-np.inf],np.nan).dropna()
-    if len(samples)<120 or current.empty:
+    if len(samples)<150 or current.empty:
         return {"status":"insufficient_sample","horizon_bars":horizon,"sample_size":len(samples)}
-    x=samples[features.columns].to_numpy(dtype=float);y=samples["target"].to_numpy(dtype=float)
-    split=max(80,min(len(x)-20,int(len(x)*.7)))
+    x=samples[features.columns].to_numpy(dtype=float)
+    y=samples["target"].to_numpy(dtype=float)
+    test_start=max(100,min(len(x)-30,int(len(x)*.70)))
+    calibration_start=max(80,int(test_start*.80))
+    if test_start-calibration_start<20 or len(x)-test_start<30:
+        return {"status":"insufficient_calibration_sample","horizon_bars":horizon,"sample_size":len(samples)}
     def fit(x_train,y_train):
-        mean=x_train.mean(axis=0);scale=x_train.std(axis=0);scale=np.where(scale<1e-9,1.0,scale)
+        mean=x_train.mean(axis=0);scale=x_train.std(axis=0)
+        scale=np.where(scale<1e-9,1.0,scale)
         z=(x_train-mean)/scale;weights=np.zeros(z.shape[1]);bias=0.0
         for _ in range(600):
             p=1/(1+np.exp(-np.clip(z@weights+bias,-30,30)))
@@ -300,21 +303,56 @@ def predictive_direction_model(frame, horizon=5):
             weights-=.08*((z.T@error)/len(z)+.02*weights)
             bias-=.08*float(error.mean())
         return mean,scale,weights,bias
-    mean,scale,weights,bias=fit(x[:split],y[:split])
-    test_x=(x[split:]-mean)/scale
-    test_p=1/(1+np.exp(-np.clip(test_x@weights+bias,-30,30)))
-    oos_accuracy=float(((test_p>=.5)==y[split:]).mean())
-    oos_brier=float(np.mean((test_p-y[split:])**2))
-    full_mean,full_scale,full_weights,full_bias=fit(x,y)
-    latest=(current.iloc[-1].to_numpy(dtype=float)-full_mean)/full_scale
-    probability=float(1/(1+np.exp(-np.clip(latest@full_weights+full_bias,-30,30))))
-    return {"status":"complete","model":"regularized_logistic_regression","horizon_bars":int(horizon),
-        "sample_size":int(len(samples)),"train_samples":int(split),"test_samples":int(len(x)-split),
+    def raw_probability(x_values,model):
+        mean,scale,weights,bias=model
+        z=(x_values-mean)/scale
+        return 1/(1+np.exp(-np.clip(z@weights+bias,-30,30)))
+    def logit(probability):
+        p=np.clip(probability,1e-6,1-1e-6)
+        return np.log(p/(1-p))
+    def fit_platt(raw,y_cal):
+        logits=logit(raw);slope=1.0;intercept=0.0
+        for _ in range(800):
+            calibrated=1/(1+np.exp(-np.clip(slope*logits+intercept,-30,30)))
+            error=calibrated-y_cal
+            slope-=.03*(float(np.mean(error*logits))+.001*slope)
+            intercept-=.03*float(np.mean(error))
+        return float(slope),float(intercept)
+    base_model=fit(x[:calibration_start],y[:calibration_start])
+    calibration_raw=raw_probability(x[calibration_start:test_start],base_model)
+    platt=fit_platt(calibration_raw,y[calibration_start:test_start])
+    def calibrated(raw):
+        return 1/(1+np.exp(-np.clip(platt[0]*logit(raw)+platt[1],-30,30)))
+    test_raw=raw_probability(x[test_start:],base_model)
+    test_p=calibrated(test_raw)
+    test_y=y[test_start:]
+    accuracy=float(((test_p>=.5)==test_y).mean())
+    brier=float(np.mean((test_p-test_y)**2))
+    prevalence=float(np.mean(y[:calibration_start]))
+    baseline_brier=float(np.mean((prevalence-test_y)**2))
+    bins=[]
+    for lower in np.linspace(0,0.8,5):
+        upper=lower+0.2
+        mask=(test_p>=lower)&((test_p<upper) if upper<1 else (test_p<=upper))
+        if mask.any():
+            bins.append({"lower":round(float(lower),2),"upper":round(float(upper),2),
+                         "mean_probability":round(float(test_p[mask].mean()),4),
+                         "observed_frequency":round(float(test_y[mask].mean()),4),
+                         "samples":int(mask.sum())})
+    ece=sum(item["samples"]*abs(item["mean_probability"]-item["observed_frequency"]) for item in bins)/max(len(test_y),1)
+    latest_raw=raw_probability(current.iloc[-1].to_numpy(dtype=float).reshape(1,-1),base_model)[0]
+    probability=float(calibrated(np.asarray([latest_raw]))[0])
+    return {"status":"complete","model":"regularized_logistic_regression",
+        "horizon_bars":int(horizon),"sample_size":int(len(samples)),
+        "train_samples":int(calibration_start),"calibration_samples":int(test_start-calibration_start),
+        "test_samples":int(len(x)-test_start),
         "probability_up":round(probability,4),"probability_down":round(1-probability,4),
         "model_direction":"up" if probability>=.55 else "down" if probability<=.45 else "uncertain",
-        "out_of_sample_accuracy":round(oos_accuracy,4),"out_of_sample_brier":round(oos_brier,4),
-        "calibration_status":"not_calibrated",
-        "warning":"Experimental historical classifier. Probabilities are uncalibrated, may drift, and are not trade instructions."}
+        "out_of_sample_accuracy":round(accuracy,4),"out_of_sample_brier":round(brier,4),
+        "baseline_brier":round(baseline_brier,4),"expected_calibration_error":round(float(ece),4),
+        "calibration_bins":bins,"calibration_status":"platt_calibrated_chronological_holdout",
+        "warning":"Experimental calibrated logistic model using a chronological calibration window and untouched test fold. Calibration can decay under regime drift; not a trade instruction."}
+
 
 
 def portfolio_stress_test(positions, marks=None, shocks=(-.10,-.05,.05,.10),
