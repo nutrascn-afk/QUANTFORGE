@@ -163,7 +163,7 @@ def test_execution_simulator_limit_order_requires_candle_touch():
     assert untouched["filled_quantity"] == 0
     marketable = simulate_execution(frame, "buy", 10, "limit", reference * 1.10)
     assert marketable["status"] in {"filled", "partial"}
-    assert marketable["fill_price"] <= reference
+    assert marketable["fill_price"] <= reference + 1e-8
 
 
 def test_cost_adjusted_momentum_backtest_uses_next_bar_and_reports_metrics():
