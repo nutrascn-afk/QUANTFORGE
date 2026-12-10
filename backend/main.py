@@ -407,6 +407,9 @@ def operations_status():
             if str(e.get("kind","")).endswith("_error") or e.get("kind")=="auto_scan_market_error"]
     agents=agent_status()["agents"]
     universe=automatic_scan_universe()
+    with research_lock:
+        research_items=list(latest_research.values())[-60:]
+        research_count=len(latest_research)
     return {"as_of":datetime.now(timezone.utc).isoformat(),
         "deployment":{"platform":"Render" if os.getenv("RENDER")=="true" else "other",
             "git_commit":os.getenv("RENDER_GIT_COMMIT","unknown"),
@@ -418,13 +421,13 @@ def operations_status():
         "scan_age_seconds":max(0.0,(datetime.now(timezone.utc)-datetime.fromisoformat(last_auto_scan_cycle["ts"].replace("Z","+00:00"))).total_seconds()) if last_auto_scan_cycle and last_auto_scan_cycle.get("ts") else None,
         "markets_configured":len(universe),"symbols_configured":sum(len(v) for v in universe.values()),
         "market_coverage":(last_auto_scan_cycle or {}).get("markets",[]),
-        "data_quality":{"symbols_reporting":len(latest_research),
-            "stale_symbols":sum(1 for item in latest_research.values()
+        "data_quality":{"symbols_reporting":research_count,
+            "stale_symbols":sum(1 for item in research_items
                 if item.get("data_age_seconds",0) > {"1m":120,"5m":600,"15m":1800,"30m":3600,"1h":7200,"4h":28800,"1d":172800}.get(item.get("timeframe"),7200)),
-            "oldest_age_seconds":max((item.get("data_age_seconds",0) for item in latest_research.values()),default=None),
+            "oldest_age_seconds":max((item.get("data_age_seconds",0) for item in research_items),default=None),
             "latest_data":[{"symbol":item.get("symbol"),"market":item.get("market"),
                 "data_as_of":item.get("data_as_of"),"age_seconds":item.get("data_age_seconds")}
-                for item in list(latest_research.values())[-60:] ]},
+                for item in research_items]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
         "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
         "macro":{"status":macro_context_cache.get("status"),"fetched_at":macro_context_cache.get("fetched_at"),
