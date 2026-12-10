@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 from .config import settings
+from .gemini_client import key_pool_status
 from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
@@ -41,7 +42,7 @@ def persist_broker_state():
 
 async def run_daily_ai_review():
     summary=store.daily_review_summary()
-    report=await daily_review(summary,settings.gemini_api_key,settings.gemini_model)
+    report=await daily_review(summary,settings.gemini_model,settings.gemini_api_keys)
     store.log("ai_daily_review",report)
     return report
 
@@ -51,7 +52,7 @@ async def run_ai_experiment_cycle():
         result={"status":"insufficient_trade_history","experiments":[],"closed_trades":summary.get("closed_trades",0),
                 "note":"Se necesitan al menos 10 operaciones cerradas para proponer experimentos."}
     else:
-        proposals=await propose_experiments(summary,settings.gemini_api_key,settings.gemini_model)
+        proposals=await propose_experiments(summary,settings.gemini_model,settings.gemini_api_keys)
         result=evaluate_experiments(market_data,list(settings.scan_symbols),settings.scan_market,settings.scan_timeframe,
             settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
             settings.risk_per_trade,proposals)
@@ -76,7 +77,7 @@ async def daily_ai_review_loop():
             now=datetime.now(timezone.utc)
             last=store.last_daily_review()
             last_date=(last or {}).get("ts","")[:10]
-            if (settings.ai_daily_review_enabled and settings.gemini_api_key
+            if (settings.ai_daily_review_enabled and settings.gemini_api_keys
                     and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()
                     and store.daily_review_summary().get("closed_trades",0)>0):
                 await run_daily_ai_review()
@@ -107,7 +108,7 @@ async def lifespan(app):
             cloud_store.last_error=str(exc)
     tasks=[]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
-    if settings.ai_daily_review_enabled and settings.gemini_api_key:
+    if settings.ai_daily_review_enabled and settings.gemini_api_keys:
         tasks.append(asyncio.create_task(daily_ai_review_loop()))
     try:
         yield
@@ -223,25 +224,29 @@ def agent_status():
   {"id":"news_analysis","name":"News Analysis","status":"active","mode":"automatic"},
   {"id":"sentiment_analysis","name":"Sentiment Analysis","status":"active","mode":"automatic"},
   {"id":"position_supervisor","name":"Position Supervisor","status":"active","mode":"advisory_only"},
-  {"id":"ai_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_key else "not_configured","mode":"on_demand"}
+  {"id":"ai_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand"}
  ],"safety":"paper-only; specialist outputs do not bypass broker risk controls"}
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
- if not settings.gemini_api_key:raise HTTPException(503,"Configure GEMINI_API_KEY to enable Gemini Decision Support.")
+ if not settings.gemini_api_keys:raise HTTPException(503,"Configure GEMINI_API_KEY or GEMINI_API_KEY_2 to enable Gemini Decision Support.")
  if not req.signals:raise HTTPException(400,"At least one candidate signal is required.")
  try:
-  result=await gemini_decision_support(req.signals,req.context,settings.gemini_api_key,settings.gemini_model)
+  result=await gemini_decision_support(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
   store.log("ai_decision_support",result)
   return result
  except Exception as exc:
   store.log("ai_decision_support_error",{"error":str(exc)})
   raise HTTPException(502,"Gemini Decision Support failed. Check service logs and API quota.")
 
+@app.get("/api/ai/keys")
+def ai_key_status():
+    return key_pool_status(settings.gemini_api_keys)
+
 @app.get("/api/ai/review")
 def ai_review_status():
-    return {"enabled":settings.ai_daily_review_enabled,"configured":bool(settings.gemini_api_key),
-            "model":settings.gemini_model,"schedule":"Daily at 23:55 UTC",
+    return {"enabled":settings.ai_daily_review_enabled,"configured":bool(settings.gemini_api_keys),
+            "key_pool":key_pool_status(settings.gemini_api_keys), "model":settings.gemini_model,"schedule":"Daily at 23:55 UTC",
             "last_review":store.last_daily_review(),"trade_summary":store.daily_review_summary(limit=100)}
 
 @app.get("/api/ai/experiments")
@@ -251,8 +256,8 @@ def ai_experiment_status():
 
 @app.post("/api/ai/experiments")
 async def ai_experiments_now():
-    if not settings.gemini_api_key:
-        raise HTTPException(503,"Configure GEMINI_API_KEY to enable Gemini experiments.")
+    if not settings.gemini_api_keys:
+        raise HTTPException(503,"Configure GEMINI_API_KEY or GEMINI_API_KEY_2 to enable Gemini experiments.")
     if store.daily_review_summary(limit=200).get("closed_trades",0)<10:
         raise HTTPException(409,"At least 10 closed paper trades are required before experiments.")
     previous=last_ai_experiment_cycle()
@@ -266,8 +271,8 @@ async def ai_experiments_now():
 
 @app.post("/api/ai/review")
 async def ai_review_now():
-    if not settings.gemini_api_key:
-        raise HTTPException(503,"Configure GEMINI_API_KEY in the hosting environment to enable Gemini analysis.")
+    if not settings.gemini_api_keys:
+        raise HTTPException(503,"Configure GEMINI_API_KEY or GEMINI_API_KEY_2 in the hosting environment to enable Gemini analysis.")
     last=store.last_daily_review()
     if last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
         return last
