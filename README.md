@@ -74,3 +74,18 @@ GitHub Actions ejecuta pruebas unitarias, comprobación sintáctica del frontend
 
 ## Límites
 No es HFT ni software financiero de producción; no garantiza datos en tiempo real ni rentabilidad. El backtest es simplificado y no modela profundidad, financiación, liquidaciones ni todos los gaps intrabar. Nunca conectes órdenes reales.
+
+
+## Specialist agent architecture
+
+QUANTFORGE includes three core stages (market validation, strategy ensemble, and broker risk review), six deterministic specialists, and one optional Gemini reviewer:
+
+- **Market Regime:** classifies recent price action as bullish, bearish, or sideways using EMA structure and ATR-normalized slope.
+- **Anomaly Detection:** flags unusually large candle returns or volume versus a rolling baseline.
+- **Correlation Analysis:** calculates recent return correlations across the configured scan watchlist.
+- **News Analysis:** screens configured RSS headlines for macro/event risk terms. It is keyword triage, not verified event-impact analysis.
+- **Sentiment Analysis:** calculates a transparent lexicon-based headline sentiment score; coverage and bias depend on RSS feeds.
+- **Position Supervisor:** flags adverse EMA alignment or an opposing signal for human review. It does not close positions automatically; existing broker stop-loss/take-profit behavior is unchanged.
+- **Gemini Decision Support:** on-demand second opinion for the latest candidate paper signals. It is advisory only and cannot authorize trades, bypass broker risk checks, alter risk limits, or activate strategies.
+
+The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist results and logs them with the signal event. Gemini review is available through `POST /api/ai/decision-support` and the dashboard button after a scan. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
