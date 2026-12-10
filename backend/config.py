@@ -37,10 +37,6 @@ class Settings:
     def gemini_api_keys(self):
         return tuple(dict.fromkeys(key.strip() for key in (self.gemini_api_key, self.gemini_api_key_2, self.gemini_api_key_3, self.gemini_api_key_4) if key and key.strip()))
 
-    @property
-    def gemini_api_keys(self):
-        return tuple(dict.fromkeys(key.strip() for key in (self.gemini_api_key, self.gemini_api_key_2) if key and key.strip()))
-
     def validate(self):
         if os.getenv("RENDER","").lower()=="true" and len(self.api_access_token) < 32:
             raise RuntimeError("Set API_ACCESS_TOKEN to a random secret of at least 32 characters in the hosting service.")
