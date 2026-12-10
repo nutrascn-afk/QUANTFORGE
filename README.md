@@ -45,7 +45,7 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 ## Docker
 ```bash
  docker build -t quantforge .
- docker run --rm -p 127.0.0.1:8000:8000 -v quantforge-data:/data quantforge
+ docker run --rm --env-file .env -p 127.0.0.1:8000:8000 -v quantforge-data:/data quantforge
 ```
 
 ## API principal
