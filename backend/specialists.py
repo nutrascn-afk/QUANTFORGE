@@ -36,9 +36,11 @@ def anomaly_detection(frame):
     returns=close.pct_change().dropna()
     baseline=returns.iloc[:-1].tail(100)
     sigma=float(baseline.std(ddof=1)) if len(baseline)>2 else 0
-    delta_return=_finite(returns.iloc[-1])-float(baseline.mean())\n    z_return=delta_return/sigma if sigma>1e-12 else (math.copysign(10.0,delta_return) if abs(delta_return)>1e-12 else 0.0)
+    delta_return=_finite(returns.iloc[-1])-float(baseline.mean())
+    z_return=delta_return/sigma if sigma>1e-12 else (math.copysign(10.0,delta_return) if abs(delta_return)>1e-12 else 0.0)
     vb=volume.iloc[:-1].tail(100);vs=float(vb.std(ddof=1)) if len(vb)>2 else 0
-    delta_volume=_finite(volume.iloc[-1])-float(vb.mean())\n    z_volume=delta_volume/vs if vs>1e-12 else (math.copysign(10.0,delta_volume) if abs(delta_volume)>1e-12 else 0.0)
+    delta_volume=_finite(volume.iloc[-1])-float(vb.mean())
+    z_volume=delta_volume/vs if vs>1e-12 else (math.copysign(10.0,delta_volume) if abs(delta_volume)>1e-12 else 0.0)
     anomalous=abs(z_return)>=3 or z_volume>=3
     return {"status":"complete","anomaly":bool(anomalous),"return_z":round(z_return,2),"volume_z":round(z_volume,2),
             "detail":"Extreme return/volume deviation; verify feed and event context." if anomalous else "No 3-sigma return or volume anomaly."}
