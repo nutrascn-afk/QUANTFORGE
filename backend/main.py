@@ -127,6 +127,9 @@ def ai_review_status():
 async def ai_review_now():
     if not settings.gemini_api_key:
         raise HTTPException(503,"Configure GEMINI_API_KEY in the hosting environment to enable Gemini analysis.")
+    last=store.last_daily_review()
+    if last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
+        return last
     try:return await run_daily_ai_review()
     except Exception as exc:
         store.log("ai_daily_review_error",{"error":str(exc)})
