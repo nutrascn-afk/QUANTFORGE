@@ -18,6 +18,7 @@ from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
 from .ai import advise,daily_review
+from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify
 
 settings.validate()
@@ -32,6 +33,31 @@ async def run_daily_ai_review():
     store.log("ai_daily_review",report)
     return report
 
+async def run_ai_experiment_cycle():
+    summary=store.daily_review_summary(limit=200)
+    if summary.get("closed_trades",0)<10:
+        result={"status":"insufficient_trade_history","experiments":[],"closed_trades":summary.get("closed_trades",0),
+                "note":"Se necesitan al menos 10 operaciones cerradas para proponer experimentos."}
+    else:
+        proposals=await propose_experiments(summary,settings.gemini_api_key,settings.gemini_model)
+        result=evaluate_experiments(market_data,list(settings.scan_symbols),settings.scan_market,settings.scan_timeframe,
+            settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
+            settings.risk_per_trade,proposals)
+        result["status"]="completed"
+        result["closed_trades"]=summary["closed_trades"]
+    store.log("ai_experiment_cycle",result)
+    return result
+
+def last_ai_experiment_cycle():
+    for event in store.recent(200):
+        if event.get("kind")=="ai_experiment_cycle":
+            try:
+                import json
+                return {"ts":event["ts"],**json.loads(event["payload"])}
+            except (KeyError,ValueError,TypeError):
+                return {"ts":event.get("ts"),"status":"unreadable"}
+    return None
+
 async def daily_ai_review_loop():
     while True:
         try:
@@ -42,6 +68,7 @@ async def daily_ai_review_loop():
                     and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()
                     and store.daily_review_summary().get("closed_trades",0)>0):
                 await run_daily_ai_review()
+                await run_ai_experiment_cycle()
         except Exception as exc:
             store.log("ai_daily_review_error",{"error":str(exc)})
         await asyncio.sleep(60)
@@ -123,6 +150,23 @@ def ai_review_status():
     return {"enabled":settings.ai_daily_review_enabled,"configured":bool(settings.gemini_api_key),
             "model":settings.gemini_model,"schedule":"Daily at 23:55 UTC",
             "last_review":store.last_daily_review(),"trade_summary":store.daily_review_summary(limit=100)}
+
+@app.get("/api/ai/experiments")
+def ai_experiment_status():
+    return {"enabled":settings.ai_daily_review_enabled,"last_cycle":last_ai_experiment_cycle(),
+            "policy":"Paper-only experiments; no automatic strategy activation."}
+
+@app.post("/api/ai/experiments")
+async def ai_experiments_now():
+    if not settings.gemini_api_key:
+        raise HTTPException(503,"Configure GEMINI_API_KEY to enable Gemini experiments.")
+    if store.daily_review_summary(limit=200).get("closed_trades",0)<10:
+        raise HTTPException(409,"At least 10 closed paper trades are required before experiments.")
+    try:
+        return await run_ai_experiment_cycle()
+    except Exception as exc:
+        store.log("ai_experiment_error",{"error":str(exc)})
+        raise HTTPException(502,"AI experiment cycle failed. Check service logs and Gemini API quota.")
 
 @app.post("/api/ai/review")
 async def ai_review_now():
