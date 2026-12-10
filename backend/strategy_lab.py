@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 import numpy as np
 import pandas as pd
+from .advanced_research import (mean_reversion_research, breakout_research,
+    cross_asset_momentum, cointegration_diagnostic)
 
 
 def _clean(frame):
@@ -202,8 +204,19 @@ def strategy_lab_report(frames, markets=None, max_pairs=20, fee_rate=0.001, spre
     pair_backtests=[backtest_pairs_reversion(frames[item["pair"][0]],frames[item["pair"][1]],
         item["pair"][0],item["pair"][1],fee_rate,spread_bps,slippage_bps)
         for item in pairs[:6]]
+    mean_reversion=[mean_reversion_research(frames[s],s,fee_rate,spread_bps,slippage_bps)
+                    for s in symbols[:12]]
+    breakout=[breakout_research(frames[s],s,fee_rate,spread_bps,slippage_bps)
+              for s in symbols[:12]]
+    cointegration=[cointegration_diagnostic(frames[item["pair"][0]],frames[item["pair"][1]],
+        item["pair"][0],item["pair"][1]) for item in pairs[:6]]
+    cross_sectional=cross_asset_momentum(frames,markets,lookback=20,limit=20)
     return {"status": "complete" if symbols else "insufficient_data",
             "symbols_analysed": len(symbols), "momentum_candidates": momentum,
             "pairs_candidates": pairs, "adaptive_grid_plans": grids,
-            "backtests":{"momentum":momentum_backtests,"pairs":pair_backtests},
-            "policy": "Research only. New strategy families are not connected to automatic paper entries until separately backtested and approved."}
+            "cross_asset_momentum":cross_sectional,
+            "cointegration_tests":cointegration,
+            "advanced_candidates":{"mean_reversion":mean_reversion,"breakout":breakout},
+            "backtests":{"momentum":momentum_backtests,"pairs":pair_backtests,
+                         "mean_reversion":mean_reversion,"breakout":breakout},
+            "policy": "Research only. Mean-reversion, breakout, pairs, momentum and grid outputs are not connected to automatic entries. Cointegration diagnostics are sample-sensitive."}
