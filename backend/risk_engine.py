@@ -66,11 +66,17 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
         warnings.append("Portfolio is highly concentrated by position notional.")
 
     return_rows = {}
+    bar_intervals = {}
     for item in rows:
         symbol = item["symbol"]
         frame = frames.get(symbol)
         if frame is None or len(frame) < 61 or "close" not in frame:
             continue
+        try:
+            delta = pd.DatetimeIndex(frame.index).to_series().diff().dropna().median()
+            bar_intervals[symbol] = str(delta)
+        except (TypeError,ValueError):
+            bar_intervals[symbol] = "unknown"
         close = pd.to_numeric(frame["close"], errors="coerce").dropna()
         returns = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna().tail(250)
         if len(returns) >= 60:
@@ -78,7 +84,7 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
 
     var_results = {"historical_var_95": None, "historical_es_95": None,
                    "historical_var_99": None, "historical_es_99": None,
-                   "observations": 0, "correlation": []}
+                   "observations": 0, "correlation": [], "worst_one_bar_loss": None}
     if len(return_rows) == len(rows) and len(return_rows) >= 1:
         matrix = pd.concat(return_rows, axis=1, join="inner").dropna()
         if len(matrix) >= 60:
@@ -95,6 +101,7 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
                     var_results[f"historical_var_{int(confidence*100)}"] = round(max(0.0, q), 6)
                     var_results[f"historical_es_{int(confidence*100)}"] = round(max(0.0, float(tail.mean()) if len(tail) else q), 6)
                 var_results["observations"] = int(len(losses))
+                var_results["worst_one_bar_loss"] = round(max(0.0,float(np.max(losses))),6)
                 corr = matrix.corr()
                 var_results["correlation"] = [
                     {"symbol_a": a, "symbol_b": b, "correlation": round(float(corr.loc[a, b]), 4)}
