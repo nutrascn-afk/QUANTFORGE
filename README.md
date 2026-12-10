@@ -52,6 +52,8 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 ```
 
 ## GitHub Pages y acceso desde iPhone
+
+La publicación web usa GitHub Actions y se actualiza automáticamente en cada cambio de `main`.
 - Dashboard: https://nutrascn-afk.github.io/QUANTFORGE/
 - La interfaz se publica automáticamente desde `frontend/` con GitHub Actions. No hace falta clonar el repositorio ni instalar nada para consultar el panel.
 - Pages solo sirve archivos estáticos; el motor Python necesita un servicio backend independiente.
