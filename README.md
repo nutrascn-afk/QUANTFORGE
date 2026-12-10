@@ -23,6 +23,9 @@ Abre `http://127.0.0.1:8000`; documentación API en `/docs`. Por seguridad, mant
 - Los conectores son de solo lectura. Si no hay datos válidos, se devuelve un error; no se generan cotizaciones ficticias.
 - Los datos gratuitos pueden retrasarse, limitarse o sufrir interrupciones. No equivalen a ticks ni a profundidad de mercado.
 
+## Automatización
+El archivo `.env.example` activa el escaneo automático en modo paper cada 900 segundos sobre `BTC/USD,ETH/USD,SOL/USD`. Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME` en `.env`. Puedes pausar y reanudar las nuevas entradas desde el dashboard o Telegram; los límites de riesgo bloquean nuevas operaciones aunque se intente reanudar.
+
 ## Estrategias incluidas
 - Tendencia: cruce EMA 20/50 con filtro RSI.
 - Ruptura: canal Donchian de 20 velas con confirmación de volumen.
@@ -49,11 +52,11 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 ```
 
 ## API principal
-- `GET /api/health`, `/api/state`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
+- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
 - `POST /api/scan`, `/api/backtest`, `/api/pause`, `/api/resume`
 - `POST /api/advice` (asesor opcional Ollama con fallback local)
 
-El escaneo se inicia manualmente desde el dashboard o la API; no hay ejecución automática de órdenes ni servicio HFT en segundo plano.
+El escaneo puede ejecutarse automáticamente en segundo plano cuando `BOT_AUTORUN=true`, o manualmente desde el dashboard/API. Solo abre posiciones simuladas; no hay ejecución de órdenes reales ni servicio HFT.
 
 ## Pruebas
 ```bash
