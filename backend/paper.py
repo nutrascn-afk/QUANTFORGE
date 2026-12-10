@@ -13,21 +13,22 @@ class PaperBroker:
         self.initial_balance=float(balance); self.cash=float(balance); self.fee=fee_rate
         self.cost=(spread_bps+slippage_bps)/10000; self.risk_fraction=risk_fraction
         self.max_exposure=max_exposure; self.max_daily_loss=max_daily_loss; self.max_drawdown=max_drawdown
-        self.positions={}; self.trades=[]; self.peak_equity=float(balance); self.day=date.today()
+        self.positions={}; self.trades=[]; self.marks={}; self.peak_equity=float(balance); self.day=date.today()
         self.day_start_equity=float(balance); self.paused=False; self.lock_reason=None
     def _equity(self,marks=None):
-        marks=marks or {}; total=self.cash
+        marks=self.marks if marks is None else marks; total=self.cash
         for p in self.positions.values():
             px=marks.get(p.symbol,p.entry); pnl=(px-p.entry)*p.quantity*(1 if p.side=="long" else -1)
             total+=p.margin+pnl
         return total
     def state(self,marks=None):
-        equity=self._equity(marks); self.peak_equity=max(self.peak_equity,equity)
+        self._check_limits(); equity=self._equity(marks); self.peak_equity=max(self.peak_equity,equity)
         return {"cash":round(self.cash,2),"equity":round(equity,2),"initial_balance":self.initial_balance,
                 "realized_trades":len(self.trades),"open_positions":[asdict(p) for p in self.positions.values()],
                 "paused":self.paused,"lock_reason":self.lock_reason,
                 "drawdown":round(max(0,(self.peak_equity-equity)/max(self.peak_equity,1)),4)}
     def open(self,signal):
+        self._check_limits()
         if self.paused or self.lock_reason:return {"opened":False,"reason":self.lock_reason or "Trading paused."}
         if signal.symbol in self.positions:return {"opened":False,"reason":"Position already open for this symbol."}
         decision=size_position(self._equity(),signal.price,signal.stop,self.risk_fraction,self.max_exposure)
@@ -38,15 +39,20 @@ class PaperBroker:
         self.cash-=margin+fee
         self.positions[signal.symbol]=Position(signal.symbol,signal.side,decision.quantity,px,signal.stop,signal.target,
             margin,fee,datetime.now(timezone.utc).isoformat(),signal.strategy)
+        self.marks[signal.symbol]=px
         return {"opened":True,"quantity":decision.quantity,"execution_price":px,"risk":decision.risk_amount}
     def mark(self,symbol,price):
         p=self.positions.get(symbol)
         if not p:return None
+        self.marks[symbol]=price
         stop=price<=p.stop if p.side=="long" else price>=p.stop
         target=price>=p.target if p.side=="long" else price<=p.target
-        return self.close(symbol,price,"stop" if stop else "target") if stop or target else None
+        if stop or target:return self.close(symbol,price,"stop" if stop else "target")
+        self._check_limits()
+        return None
     def close(self,symbol,price,reason="manual"):
         p=self.positions.pop(symbol,None)
+        self.marks.pop(symbol,None)
         if not p:return {"closed":False,"reason":"No open position."}
         exit_px=price*(1-self.cost if p.side=="long" else 1+self.cost)
         gross=(exit_px-p.entry)*p.quantity*(1 if p.side=="long" else -1)
