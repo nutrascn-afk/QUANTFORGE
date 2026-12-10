@@ -66,3 +66,8 @@ GitHub Actions ejecuta pruebas unitarias en Python 3.11 y 3.12 con series sinté
 
 ## Límites importantes
 No es HFT ni software de producción, no garantiza cobertura universal, datos en tiempo real ni rentabilidad. El backtest actual es una simulación simplificada (principalmente posiciones largas y ejecución al cierre de vela), no modela profundidad, financiación, liquidaciones ni todos los gaps intrabar. Evalúa fuera de muestra y con costes conservadores antes de extraer conclusiones. Nunca conectes órdenes reales.
+
+
+## Acceso desde iPhone mediante GitHub Pages
+La interfaz estática se publica en GitHub Pages mediante GitHub Actions, sin clonar el repositorio. El backend Python no puede ejecutarse en Pages: debe desplegarse como servicio web independiente. El blueprint `render.yaml` prepara una instancia de backend en Render; el plan gratuito puede entrar en suspensión y su disco es efímero, por lo que no se debe confiar en él para mantener un bot autónomo ni posiciones abiertas. Para funcionamiento continuo y persistencia se necesita un servicio y almacenamiento persistente adecuados.
+Una vez desplegado el backend, abre la web de Pages, pega la URL HTTPS del servicio en **API connection** y pulsa **Connect**. La URL queda guardada solo en ese navegador/dispositivo. CORS está limitado al dominio Pages y localhost.
