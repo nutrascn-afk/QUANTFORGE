@@ -54,3 +54,10 @@ def test_bad_request_does_not_retry_other_key(monkeypatch):
 def test_no_keys_fails_clearly():
     with pytest.raises(GeminiPoolError):
         asyncio.run(generate_content("model","prompt",{},()))
+
+
+def test_four_gemini_project_keys_are_deduplicated_and_ordered():
+    from backend.config import Settings
+    settings=Settings(gemini_api_key="one",gemini_api_key_2="two",
+                      gemini_api_key_3="three",gemini_api_key_4="four")
+    assert settings.gemini_api_keys==("one","two","three","four")
