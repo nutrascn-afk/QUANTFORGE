@@ -51,6 +51,15 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
  docker run --rm --env-file .env -e DATABASE_PATH=/data/quantforge.db -p 127.0.0.1:8000:8000 -v quantforge-data:/data quantforge
 ```
 
+## GitHub Pages y acceso desde iPhone
+- Dashboard: https://nutrascn-afk.github.io/QUANTFORGE/
+- La interfaz se publica automáticamente desde `frontend/` con GitHub Actions. No hace falta clonar el repositorio ni instalar nada para consultar el panel.
+- Pages solo sirve archivos estáticos; el motor Python necesita un servicio backend independiente.
+- Despliegue del backend: [crear servicio desde el blueprint de Render](https://render.com/deploy?repo=https://github.com/nutrascn-afk/QUANTFORGE). El blueprint genera un token API propio. Copia el valor de `API_ACCESS_TOKEN` desde el panel de variables de entorno de Render.
+- En la web de Pages, introduce la URL HTTPS de Render y ese token en **API connection**, y pulsa **Connect**. URL y token se guardan en el almacenamiento local de Safari de ese iPhone.
+- El backend acepta peticiones CORS solo desde el dominio Pages. Las rutas de API requieren el token; la ruta de salud es pública. Nunca se ponen secretos dentro del código publicado en Pages.
+- El plan gratuito de Render puede suspender el backend cuando no se usa y su almacenamiento local es efímero. Es suficiente para probar acceso remoto, pero no garantiza ejecución continua ni persistencia de posiciones abiertas. Para automatización 24/7 y datos persistentes se necesita un plan/almacenamiento permanente.
+
 ## API principal
 - `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
 - `POST /api/scan`, `/api/backtest`, `/api/pause`, `/api/resume`
