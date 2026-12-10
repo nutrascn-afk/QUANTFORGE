@@ -34,8 +34,9 @@ def test_twenty_role_pipeline_reports_data_limitations_honestly():
     result=AgentPipeline().run(frame,"BTC/USD",market_frames={"BTC/USD":frame,"ETH/USD":frame},
         news_items=[],trade_history=[],timeframe="1h")
     names=[stage["agent"] for stage in result["pipeline"]]
-    assert len(names)==20
+    assert len(names)==21
     assert "order_flow" in names
+    assert "predictive_model" in names
     order_flow=next(stage for stage in result["pipeline"] if stage["agent"]=="order_flow")
     assert order_flow["status"]=="unavailable"
     assert result["risk_multiplier"]<=1.0
