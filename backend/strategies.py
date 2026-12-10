@@ -43,3 +43,22 @@ def mean_reversion_signal(frame,symbol):
 def generate_all_signals(frame,symbol):
     signals=[trend_signal(frame,symbol),breakout_signal(frame,symbol),mean_reversion_signal(frame,symbol)]
     return [s for s in signals if s is not None]
+
+
+def route_signals(signals, regime="unknown", volatility_regime="stable"):
+    """Choose strategies suited to the detected regime; never manufacture a signal."""
+    if not signals:
+        return []
+    if regime=="sideways":
+        preferred=[s for s in signals if s.strategy=="MEAN_REVERSION_BB_RSI"]
+    elif regime=="bullish":
+        preferred=[s for s in signals if s.side=="long" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT"}]
+    elif regime=="bearish":
+        preferred=[s for s in signals if s.side=="short" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT"}]
+    else:
+        preferred=list(signals)
+    if volatility_regime=="expanding":
+        breakout=[s for s in preferred if s.strategy=="DONCHIAN_BREAKOUT"]
+        if breakout:
+            preferred=breakout
+    return preferred
