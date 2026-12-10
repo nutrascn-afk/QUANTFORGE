@@ -342,6 +342,26 @@ def predictive_direction_model(frame, horizon=5):
     ece=sum(item["samples"]*abs(item["mean_probability"]-item["observed_frequency"]) for item in bins)/max(len(test_y),1)
     latest_raw=raw_probability(current.iloc[-1].to_numpy(dtype=float).reshape(1,-1),base_model)[0]
     probability=float(calibrated(np.asarray([latest_raw]))[0])
+    momentum_index=list(features.columns).index("return_20")
+    momentum_prediction=(x[test_start:,momentum_index]>0).astype(float)
+    momentum_accuracy=float((momentum_prediction==test_y).mean())
+    drift_rows=[]
+    reference=x[:calibration_start]
+    recent=x[-min(60,len(x)):]
+    for column_index,column_name in enumerate(features.columns):
+        expected=reference[:,column_index];observed=recent[:,column_index]
+        cuts=np.unique(np.quantile(expected,np.linspace(0,1,11)))
+        if len(cuts)<3:
+            continue
+        cuts[0],cuts[-1]=-np.inf,np.inf
+        expected_counts=np.histogram(expected,bins=cuts)[0].astype(float)
+        observed_counts=np.histogram(observed,bins=cuts)[0].astype(float)
+        expected_share=np.maximum(expected_counts/max(expected_counts.sum(),1),1e-4)
+        observed_share=np.maximum(observed_counts/max(observed_counts.sum(),1),1e-4)
+        psi=float(np.sum((observed_share-expected_share)*np.log(observed_share/expected_share)))
+        drift_rows.append({"feature":column_name,"psi":round(psi,4)})
+    drift_score=float(np.mean([item["psi"] for item in drift_rows])) if drift_rows else 0.0
+    drift_status="high" if drift_score>=.25 else "moderate" if drift_score>=.10 else "normal"
     return {"status":"complete","model":"regularized_logistic_regression",
         "horizon_bars":int(horizon),"sample_size":int(len(samples)),
         "train_samples":int(calibration_start),"calibration_samples":int(test_start-calibration_start),
@@ -350,7 +370,12 @@ def predictive_direction_model(frame, horizon=5):
         "model_direction":"up" if probability>=.55 else "down" if probability<=.45 else "uncertain",
         "out_of_sample_accuracy":round(accuracy,4),"out_of_sample_brier":round(brier,4),
         "baseline_brier":round(baseline_brier,4),"expected_calibration_error":round(float(ece),4),
+        "model_comparison":{"logistic_calibrated_accuracy":round(accuracy,4),
+            "simple_momentum_accuracy":round(momentum_accuracy,4),
+            "momentum_baseline":"sign of 20-bar return; not a calibrated probability"},
         "calibration_bins":bins,"calibration_status":"platt_calibrated_chronological_holdout",
+        "drift":{"status":drift_status,"mean_population_stability_index":round(drift_score,4),
+                 "features":drift_rows,"window_samples":int(len(recent))},
         "warning":"Experimental calibrated logistic model using a chronological calibration window and untouched test fold. Calibration can decay under regime drift; not a trade instruction."}
 
 
