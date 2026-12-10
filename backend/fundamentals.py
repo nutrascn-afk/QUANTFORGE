@@ -48,8 +48,10 @@ def get_fundamentals(symbol, market, ttl_seconds=86400):
                 "note": "Fundamental profiles are available only for stock and ETF instruments."}
     key = (market, symbol)
     cached = _cache.get(key)
-    if cached and time.monotonic() - cached[0] < ttl_seconds:
-        return cached[1]
+    if cached:
+        cached_ttl = ttl_seconds if cached[1].get("status") in {"complete", "partial"} else min(ttl_seconds, 300)
+        if time.monotonic() - cached[0] < cached_ttl:
+            return cached[1]
     try:
         import yfinance as yf
         info = yf.Ticker(symbol).get_info()
