@@ -127,7 +127,10 @@ def portfolio_risk_report(positions, marks, frames, initial_balance, equity,
         "historical_var_99": var_results["historical_var_99"],
         "historical_es_99": var_results["historical_es_99"],
         "observations": var_results["observations"],
+        "worst_observed_one_bar_loss": var_results["worst_one_bar_loss"],
+        "bar_intervals": bar_intervals,
+        "return_horizon": "One source candle/bar. Asset bar intervals are listed separately; VaR is calculated only on aligned timestamps.",
         "pairwise_correlation": var_results["correlation"],
         "warnings": warnings,
-        "methodology": "Historical mark-to-market return VaR/ES using current signed notionals and aligned OHLCV returns. Descriptive only; excludes gaps, liquidity shocks, regime shifts and parameter uncertainty."
+        "methodology": "Historical mark-to-market return VaR/ES using current signed notionals and aligned OHLCV returns. One-bar horizon; descriptive only; excludes gaps, liquidity shocks, regime shifts and parameter uncertainty."
     }
