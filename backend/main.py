@@ -14,7 +14,7 @@ from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
-from .agents import AgentPipeline
+from .agents import AgentPipeline,gemini_decision_support
 from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
@@ -207,6 +207,33 @@ def memory():return {"patterns":store.pattern_memory(),"note":"Historical paper-
 @app.post("/api/advice")
 async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
 
+@app.get("/api/agents")
+def agent_status():
+ return {"total":10,"agents":[
+  {"id":"market_validation","name":"Market Validation","status":"active","mode":"automatic"},
+  {"id":"strategy_ensemble","name":"Strategy Ensemble","status":"active","mode":"automatic"},
+  {"id":"risk_review","name":"Risk Review","status":"active","mode":"automatic"},
+  {"id":"market_regime","name":"Market Regime","status":"active","mode":"automatic"},
+  {"id":"anomaly_detection","name":"Anomaly Detection","status":"active","mode":"automatic"},
+  {"id":"correlation_analysis","name":"Correlation Analysis","status":"active","mode":"automatic"},
+  {"id":"news_analysis","name":"News Analysis","status":"active" if headlines(limit=1).get("items") else "waiting_for_feed","mode":"automatic"},
+  {"id":"sentiment_analysis","name":"Sentiment Analysis","status":"active" if headlines(limit=1).get("items") else "waiting_for_feed","mode":"automatic"},
+  {"id":"position_supervisor","name":"Position Supervisor","status":"active","mode":"advisory_only"},
+  {"id":"ai_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_key else "not_configured","mode":"on_demand"}
+ ],"safety":"paper-only; specialist outputs do not bypass broker risk controls"}
+
+@app.post("/api/ai/decision-support")
+async def ai_decision_support(req:DecisionSupportRequest):
+ if not settings.gemini_api_key:raise HTTPException(503,"Configure GEMINI_API_KEY to enable Gemini Decision Support.")
+ if not req.signals:raise HTTPException(400,"At least one candidate signal is required.")
+ try:
+  result=await gemini_decision_support(req.signals,req.context,settings.gemini_api_key,settings.gemini_model)
+  store.log("ai_decision_support",result)
+  return result
+ except Exception as exc:
+  store.log("ai_decision_support_error",{"error":str(exc)})
+  raise HTTPException(502,"Gemini Decision Support failed. Check service logs and API quota.")
+
 @app.get("/api/ai/review")
 def ai_review_status():
     return {"enabled":settings.ai_daily_review_enabled,"configured":bool(settings.gemini_api_key),
@@ -267,12 +294,17 @@ def backtest(req:BacktestRequest):
 
 def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",timeframe:str="1h"):
  if not 1<=len(symbols)<=20:raise HTTPException(400,"Scan requires 1–20 symbols.")
- results=[]
+ results=[];frames={};errors={}
+ headline_data=headlines(limit=20);news_items=headline_data.get("items",[])
+ for symbol in symbols:
+  try:frames[symbol]=market_data.candles(symbol,market,timeframe,300)
+  except Exception as exc:errors[symbol]=str(exc)
  for symbol in symbols:
   try:
-   frame=market_data.candles(symbol,market,timeframe,300)
-   analysis=pipeline.run(frame,symbol)
-   # Stops/targets are checked against the last completed candle, not an unfinished bar.
+   if symbol in errors:raise RuntimeError(errors[symbol])
+   frame=frames[symbol]
+   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol))
+   # Existing hard stop and target remain authoritative; specialist exit suggestions are advisory.
    if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    else:closed=None
    selected=analysis["selected_signal"]
@@ -283,8 +315,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
      item["paper_execution"]=broker.open(Signal(**selected))
      store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
      if item["paper_execution"].get("opened"):
-      try:
-       notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
+      try:notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
       except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
    if closed and closed.get("closed"):
     store.log("trade",closed)
@@ -294,7 +325,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  persist_broker_state()
- return {"results":results,"state":broker.state()}
+ return {"results":results,"state":broker.state(),"agent_count":10}
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
