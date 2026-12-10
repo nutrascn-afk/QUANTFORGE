@@ -16,7 +16,7 @@ El panel y la API se sirven desde **el mismo servicio web**. No dependemos de Gi
 
 No hay que clonar el proyecto en el móvil ni mantener un PC encendido. El token se guarda únicamente en el almacenamiento local de ese Safari; no está incluido en el código público.
 
-**Importante sobre el plan gratuito:** Render puede poner el servicio en reposo tras un periodo sin actividad y el almacenamiento local es efímero. Es suficiente para consultar el panel y probar el flujo, pero no garantiza un bot 24/7 ni conservar posiciones abiertas/SQLite tras reinicios. Para automatización continua y datos persistentes se necesita alojamiento siempre activo y disco persistente. El bot se despliega con `BOT_AUTORUN=false` por seguridad.
+**Importante sobre el plan gratuito:** Render suspende un servicio Free tras 15 minutos sin tráfico entrante y el almacenamiento local es efímero. El bot se configura con `BOT_AUTORUN=true` y analiza automáticamente cada `SCAN_INTERVAL_SECONDS` (por defecto, 900 segundos) mientras el proceso está activo. Para reducir las suspensiones, puedes crear un monitor HTTP gratuito en [UptimeRobot](https://uptimerobot.com/) sin tarjeta: añade un monitor HTTP(s) con la URL pública de este servicio seguida de `/api/health` y selecciona el intervalo gratuito de 5 minutos. Cada comprobación genera tráfico entrante y puede mantener despierto el servicio; Render concede 750 horas Free por espacio de trabajo y mes, por lo que un único servicio activo todo el mes consume casi todo ese cupo. Esto es un intento de mantenerlo activo, no una garantía de disponibilidad 24/7: Render puede reiniciar o suspender instancias Free por otros motivos. Además, `/tmp/quantforge.db` y las posiciones del broker en memoria no sobreviven a reinicios o suspensiones; no uses esta configuración como sistema de trading de producción.
 
 ## Requisitos e inicio local
 
@@ -45,7 +45,7 @@ Abre `http://127.0.0.1:8000`; documentación API en `/docs`.
 - Comisión, spread y deslizamiento configurables. Solo se abren posiciones simuladas.
 
 ## Automatización
-Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el despliegue remoto se deja desactivada por defecto. El plan gratuito de Render no es adecuado para un proceso autónomo 24/7.
+Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
 
 ## API principal
 - `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
