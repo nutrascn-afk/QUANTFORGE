@@ -33,7 +33,7 @@ def run_backtest(frame,initial_balance=10000,fee_rate=.001,spread_bps=2,slippage
                 trades.append({"side":side,"entry":entry,"exit":exit_px,"quantity":qty,"pnl":pnl,"fees":entry_fee+fee})
                 qty=0;entry_fee=0;side=None
         mark=float(close.iloc[i])
-        equity.append(cash+qty*mark*(1 if side=="long" else -1 if side=="short" else 0)+ (qty*entry if qty else 0))
+        equity.append(cash+(qty*mark if side=="long" else qty*(2*entry-mark) if side=="short" else 0))
     final=cash+(qty*float(close.iloc[-1]) if side=="long" else qty*(2*entry-float(close.iloc[-1])) if side=="short" else 0)
     curve=pd.Series(equity,dtype=float)
     dd=float(((curve.cummax()-curve)/curve.cummax()).max()) if len(curve) else 0
