@@ -371,7 +371,7 @@ def agent_status():
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
- if not settings.gemini_api_keys:raise HTTPException(503,"Configure GEMINI_API_KEY or GEMINI_API_KEY_2 to enable Gemini Decision Support.")
+ if not settings.gemini_api_keys:raise HTTPException(503,"Configure GEMINI_API_KEY through GEMINI_API_KEY_4 to enable Gemini Decision Support.")
  if not req.signals:raise HTTPException(400,"At least one candidate signal is required.")
  try:
   result=await gemini_decision_support(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
@@ -399,7 +399,7 @@ def ai_experiment_status():
 @app.post("/api/ai/experiments")
 async def ai_experiments_now():
     if not settings.gemini_api_keys:
-        raise HTTPException(503,"Configure GEMINI_API_KEY or GEMINI_API_KEY_2 to enable Gemini experiments.")
+        raise HTTPException(503,"Configure GEMINI_API_KEY through GEMINI_API_KEY_4 to enable Gemini experiments.")
     if store.daily_review_summary(limit=200).get("closed_trades",0)<10:
         raise HTTPException(409,"At least 10 closed paper trades are required before experiments.")
     previous=last_ai_experiment_cycle()
@@ -414,7 +414,7 @@ async def ai_experiments_now():
 @app.post("/api/ai/review")
 async def ai_review_now():
     if not settings.gemini_api_keys:
-        raise HTTPException(503,"Configure GEMINI_API_KEY or GEMINI_API_KEY_2 in the hosting environment to enable Gemini analysis.")
+        raise HTTPException(503,"Configure GEMINI_API_KEY through GEMINI_API_KEY_4 in the hosting environment to enable Gemini analysis.")
     last=store.last_daily_review()
     if last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
         return last
