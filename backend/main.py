@@ -103,15 +103,18 @@ def last_ai_experiment_cycle():
 
 async def macro_refresh_loop():
     while True:
+        next_delay=15*60
         try:
             result=await asyncio.to_thread(fetch_macro_context,True)
             macro_context_cache.clear()
             macro_context_cache.update(result)
-            store.log("macro_refresh",{"status":result.get("status"),"indicator_count":len(result.get("indicators",[])),"errors":result.get("errors",[])})
+            status=result.get("status")
+            next_delay=6*3600 if status=="complete" else 3600 if status=="partial" else 15*60
+            store.log("macro_refresh",{"status":status,"indicator_count":len(result.get("indicators",[])),"errors":result.get("errors",[])})
         except Exception as exc:
             macro_context_cache.update({"status":"unavailable","errors":[{"error":type(exc).__name__}]})
             store.log("macro_refresh_error",{"error":str(exc)})
-        await asyncio.sleep(6*3600)
+        await asyncio.sleep(next_delay)
 
 async def daily_ai_review_loop():
     while True:
