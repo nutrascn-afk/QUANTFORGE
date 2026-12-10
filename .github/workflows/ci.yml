@@ -1,4 +1,4 @@
-name: QUANTFORGE CI - final autonomous paper verification
+name: QUANTFORGE CI - final paper and container verification
 on:
   push:
     branches: [main]
@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: "20"
       - run: node --check frontend/app.js
+      - run: python -m compileall -q backend telegram_bot scripts
+      - if: matrix.python-version == '3.12'
+        run: docker build -t quantforge:ci .
   live-market-smoke:
     runs-on: ubuntu-latest
     continue-on-error: true
