@@ -118,3 +118,11 @@ def multi_timeframe_analysis(frames_by_timeframe):
     return {"status":"complete","timeframes":results,"alignment":alignment,
             "agreement":round(counts[alignment]/len(usable),3),
             "note":"EMA20/EMA50 alignment across supplied completed candles; timeframes are not independent."}
+
+
+def volatility_risk_multiplier(forecast):
+    """Only throttle configured risk down; never increase above the broker base risk."""
+    if (forecast or {}).get("status")!="complete":return 0.5
+    if forecast.get("volatility_regime")=="expanding":return 0.5
+    if _num(forecast.get("atr_pct"))>3.0:return 0.75
+    return 1.0
