@@ -8,13 +8,13 @@ from .config import settings
 from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
-from .strategies import generate_all_signals
+from .agents import AgentPipeline
 from .backtest import run_backtest
 from .news import headlines
 from .ai import advise
 
 settings.validate()
-store=Store(settings.database_path);market_data=MarketData()
+store=Store(settings.database_path);market_data=MarketData();pipeline=AgentPipeline()
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 
@@ -75,16 +75,15 @@ def scan(symbols:list[str]=["BTC/USDT","ETH/USDT","SOL/USDT"],market:str="crypto
  for symbol in symbols:
   try:
    frame=market_data.candles(symbol,market,timeframe,300)
-   # Update stops/targets against the newest available close before considering new entries.
-   last_price=float(frame.close.iloc[-1])
-   closed=broker.mark(symbol,last_price)
-   signals=generate_all_signals(frame,symbol)
-   chosen=max(signals,key=lambda s:s.confidence) if signals else None
-   item={"symbol":symbol,"status":"ok","signals":[s.__dict__ for s in signals],
-         "selected_signal":chosen.__dict__ if chosen else None,"closed_position":closed}
-   if chosen:
+   analysis=pipeline.run(frame,symbol)
+   # Stops/targets are checked against the last completed candle, not an unfinished bar.
+   if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
+   else:closed=None
+   selected=analysis["selected_signal"]
+   item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":closed}
+   if selected:
     store.log("signal",item)
-    if not broker.paused and not broker.lock_reason:item["paper_execution"]=broker.open(chosen)
+    if not broker.paused and not broker.lock_reason:item["paper_execution"]=broker.open(type("S",(),selected)())
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
