@@ -32,7 +32,8 @@ def volatility_forecast(frame, horizon=5):
 def liquidity_proxy(frame):
     close=pd.to_numeric(frame["close"],errors="coerce")
     volume=pd.to_numeric(frame["volume"],errors="coerce").fillna(0)
-    dollar_volume=(close*volume).replace([float("inf"),-float("inf")],pd.NA).dropna()
+    dollar_volume=(close*volume).dropna()
+    dollar_volume=dollar_volume[dollar_volume.map(math.isfinite)]
     if len(dollar_volume)<20:
         return {"status":"insufficient_data","method":"OHLCV proxy"}
     recent=dollar_volume.tail(20);baseline=dollar_volume.tail(60)
