@@ -205,6 +205,8 @@ def monte_carlo_trade_paths(trades, simulations=1000, seed=7, initial_balance=10
             "final_equity_p10":round(q(finals,.1),2),"final_equity_median":round(q(finals,.5),2),
             "final_equity_p90":round(q(finals,.9),2),"max_drawdown_p90":round(q(drawdowns,.9),4),
             "probability_below_initial":round(sum(x<initial_balance for x in finals)/len(finals),4),
+            "probability_below_80pct_initial":round(sum(x<initial_balance*.8 for x in finals)/len(finals),4),
+            "probability_below_50pct_initial":round(sum(x<initial_balance*.5 for x in finals)/len(finals),4),
             "warning":"Bootstrap sensitivity analysis assumes the observed trade P/L sample is representative; not a forecast."}
 
 
@@ -313,3 +315,35 @@ def predictive_direction_model(frame, horizon=5):
         "out_of_sample_accuracy":round(oos_accuracy,4),"out_of_sample_brier":round(oos_brier,4),
         "calibration_status":"not_calibrated",
         "warning":"Experimental historical classifier. Probabilities are uncalibrated, may drift, and are not trade instructions."}
+
+
+def portfolio_stress_test(positions, marks=None, shocks=(-.10,-.05,.05,.10),
+                          fee_rate=.001, transaction_cost_bps=5):
+    """Deterministic mark-to-market shocks for current paper positions."""
+    marks=marks or {}
+    if not positions:
+        return {"status":"no_open_positions","scenarios":[],"gross_exposure":0.0}
+    cost=max(0.0,float(transaction_cost_bps))/10000
+    fee=max(0.0,float(fee_rate))
+    gross_exposure=0.0;scenarios=[]
+    normalized=[]
+    for p in positions:
+        symbol=p.symbol if hasattr(p,"symbol") else p.get("symbol")
+        entry=_num(p.entry if hasattr(p,"entry") else p.get("entry"))
+        quantity=_num(p.quantity if hasattr(p,"quantity") else p.get("quantity"))
+        side=p.side if hasattr(p,"side") else p.get("side")
+        direction=1 if side=="long" else -1
+        mark=_num(marks.get(symbol,entry),entry)
+        gross_exposure+=abs(mark*quantity)
+        normalized.append((symbol,entry,quantity,direction,mark))
+    for shock in shocks:
+        pnl=0.0
+        for symbol,entry,quantity,direction,mark in normalized:
+            shocked=mark*(1+float(shock))
+            exit_price=shocked*(1-cost if direction==1 else 1+cost)
+            pnl+=(exit_price-entry)*quantity*direction-abs(exit_price*quantity)*fee
+        scenarios.append({"shock_pct":round(float(shock)*100,2),"estimated_net_pnl":round(pnl,2),
+                          "note":"Instant parallel price shock; ignores correlations, gaps, liquidity and forced liquidation."})
+    return {"status":"indicative_stress_test","position_count":len(normalized),
+            "gross_exposure":round(gross_exposure,2),"scenarios":scenarios,
+            "warning":"Simplified deterministic sensitivity, not a VaR model or worst-case guarantee."}
