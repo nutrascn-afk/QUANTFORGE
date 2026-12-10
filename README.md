@@ -64,8 +64,8 @@ El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueb
 Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
 
 ## API principal
-- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
-- `POST /api/scan`, `/api/backtest`, `/api/pause`, `/api/resume`
+- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
+- `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`
 
 ## Pruebas
 ```bash
@@ -79,14 +79,27 @@ No es HFT ni software financiero de producción; no garantiza datos en tiempo re
 
 ## Specialist agent architecture
 
-QUANTFORGE includes three core stages (market validation, strategy ensemble, and broker risk review), six deterministic specialists, and one optional Gemini reviewer:
+QUANTFORGE includes three core stages, sixteen deterministic specialists and one on-demand Gemini reviewer (20 roles in the roster).
 
 - **Market Regime:** classifies recent price action as bullish, bearish, or sideways using EMA structure and ATR-normalized slope.
 - **Anomaly Detection:** flags unusually large candle returns or volume versus a rolling baseline.
 - **Correlation Analysis:** calculates recent return correlations across the configured scan watchlist.
 - **News Analysis:** screens configured RSS headlines for macro/event risk terms. It is keyword triage, not verified event-impact analysis.
 - **Sentiment Analysis:** calculates a transparent lexicon-based headline sentiment score; coverage and bias depend on RSS feeds.
-- **Position Supervisor:** flags adverse EMA alignment or an opposing signal for human review. It does not close positions automatically; existing broker stop-loss/take-profit behavior is unchanged.
+- **Position Supervisor:** in paper mode, an early exit requires both adverse EMA alignment on two completed candles and an opposing routed strategy signal. Existing stop-loss/take-profit rules remain active. A one-scan cooldown prevents immediate reversal.
 - **Gemini Decision Support:** on-demand second opinion for the latest candidate paper signals. It is advisory only and cannot authorize trades, bypass broker risk checks, alter risk limits, or activate strategies.
 
-The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist results and logs them with the signal event. Gemini review is available through `POST /api/ai/decision-support` and the dashboard button after a scan. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
+- **Liquidity Proxy:** uses OHLCV dollar-volume proxies only; it is not order-book depth.
+- **Volatility Forecast:** EWMA and realized-volatility estimates, labelled as historical estimates rather than guaranteed forecasts.
+- **Order Flow:** explicitly unavailable until a genuine order-book/tick feed is integrated.
+- **Macro Economics:** RSS event-risk triage only; no licensed macro calendar is connected.
+- **Multi-Timeframe:** derives higher timeframes from the same OHLCV feed and reports insufficient history where applicable.
+- **Pattern Recognition:** descriptive candle-pattern candidates, never standalone orders.
+- **Portfolio Allocation:** indicative inverse-volatility weights across assets with cached market data; not automatic capital allocation.
+- **Execution Quality:** estimated fees, spread and slippage from configuration, not actual fills.
+- **Trade Review:** closed paper-trade expectancy, win rate, profit factor and loss streaks.
+- **Black Swan Risk:** heuristic combination of price anomalies and risk headlines; not a rare-event prediction.
+- **Risk Throttle:** an internal control inside Risk Review halves or reduces configured risk during volatility expansion and blocks entries on severe anomaly/event flags. It never increases the configured base risk.
+
+A regime-aware Strategy Router prioritizes trend/breakout strategies in directional regimes and mean-reversion in sideways regimes. The research API exposes empirical conditional return frequencies, walk-forward folds and bootstrap Monte Carlo sensitivity analysis. These are historical statistics, not calibrated predictions. GET /api/research summarizes current cached research; POST /api/research/robustness runs a historical robustness report. Strategy experiments now evaluate up to five instruments in each of the six markets when data is available. The Quant Research Lab in the dashboard displays indicative allocations and Monte Carlo results.
+The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist findings; agent telemetry reports last execution and degraded/unavailable data instead of treating every module as successfully executed. Gemini review is available through `POST /api/ai/decision-support` and the dashboard button after a scan. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
