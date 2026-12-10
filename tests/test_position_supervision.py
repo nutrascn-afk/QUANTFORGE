@@ -1,0 +1,62 @@
+import numpy as np
+import pandas as pd
+
+from backend.paper import PaperBroker
+from backend.strategy import Signal
+
+
+def market_frame(end, price=106.0):
+    index = pd.date_range(end=end, periods=100, freq="min", tz="UTC")
+    close = pd.Series(np.linspace(100.0, price, len(index)), index=index)
+    return pd.DataFrame({
+        "open": close, "high": close + 1.0, "low": close - 1.0,
+        "close": close, "volume": 1000.0,
+    }, index=index)
+
+
+def configured_broker():
+    broker = PaperBroker(balance=10000, fee_rate=0, spread_bps=0, slippage_bps=0)
+    signal = Signal("BTC/USD", "long", 100, 90, 105, .7, "test", "test position")
+    assert broker.open(signal)["opened"]
+    return broker
+
+
+def test_fresh_one_minute_bar_closes_target_without_waiting_for_full_market_scan(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone
+
+    broker = configured_broker()
+    events = []
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles",
+                        lambda *args: market_frame(datetime.now(timezone.utc)))
+    monkeypatch.setattr(main.store, "log", lambda kind, payload: events.append((kind, payload)))
+    monkeypatch.setattr(main, "persist_broker_state", lambda: True)
+    monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
+
+    result = main.supervise_open_positions_once()
+
+    assert result["checked"] == 1
+    assert result["stale_data"] == 0
+    assert result["closed"] == 1
+    assert not broker.positions
+    assert any(kind == "trade" for kind, _ in events)
+
+
+def test_stale_one_minute_data_never_marks_or_closes_positions(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone, timedelta
+
+    broker = configured_broker()
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles",
+                        lambda *args: market_frame(datetime.now(timezone.utc)-timedelta(days=2)))
+    monkeypatch.setattr(main.store, "log", lambda *args: None)
+    monkeypatch.setattr(main, "persist_broker_state", lambda: True)
+
+    result = main.supervise_open_positions_once()
+
+    assert result["stale_data"] == 1
+    assert result["checked"] == 0
+    assert result["closed"] == 0
+    assert "BTC/USD" in broker.positions
