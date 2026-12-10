@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import httpx
@@ -49,19 +50,26 @@ def fetch_macro_context(force=False, timeout=8.0):
     global _cache, _fetched_at
     if _cache is not None and not force and time.monotonic() - _fetched_at < 6 * 3600:
         return _cache
+
+    def fetch_one(series_id):
+        try:
+            response = httpx.get(
+                "https://fred.stlouisfed.org/graph/fredgraph.csv",
+                params={"id": series_id}, timeout=timeout, follow_redirects=True,
+                headers={"User-Agent": "QUANTFORGE/1.0 macro research"},
+            )
+            response.raise_for_status()
+            return series_id, parse_fred_csv(response.text, series_id), None
+        except Exception as exc:
+            return series_id, None, {"series": series_id, "error": type(exc).__name__}
+
     indicators, errors = [], []
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-        for series_id in SERIES:
-            try:
-                response = client.get(
-                    "https://fred.stlouisfed.org/graph/fredgraph.csv",
-                    params={"id": series_id},
-                    headers={"User-Agent": "QUANTFORGE/1.0 macro research"},
-                )
-                response.raise_for_status()
-                indicators.append(parse_fred_csv(response.text, series_id))
-            except Exception as exc:
-                errors.append({"series": series_id, "error": type(exc).__name__})
+    with ThreadPoolExecutor(max_workers=min(6, len(SERIES))) as pool:
+        for series_id, item, error in pool.map(fetch_one, SERIES):
+            if item is not None:
+                indicators.append(item)
+            if error is not None:
+                errors.append(error)
     result = {
         "status": "complete" if len(indicators) == len(SERIES) else "partial" if indicators else "unavailable",
         "source": "Federal Reserve Bank of St. Louis FRED public CSV",
