@@ -8,23 +8,27 @@ from .config import settings
 from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
-from .strategy import generate_signal
+from .strategies import generate_all_signals
 from .backtest import run_backtest
 from .news import headlines
+from .ai import advise
 
 settings.validate()
-store=Store(settings.database_path); market_data=MarketData()
+store=Store(settings.database_path);market_data=MarketData()
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 
 @asynccontextmanager
-async def lifespan(app): yield
-app=FastAPI(title="QUANTFORGE",version="1.0.0",lifespan=lifespan)
+async def lifespan(app):yield
+app=FastAPI(title="QUANTFORGE",version="1.1.0",lifespan=lifespan)
 static_dir=Path(__file__).parent.parent/"frontend"
 if static_dir.exists():app.mount("/static",StaticFiles(directory=static_dir),name="static")
 
 class BacktestRequest(BaseModel):
- symbol:str="BTC/USDT"; market:str="crypto"; timeframe:str="1h"; limit:int=Field(500,ge=60,le=2000)
+ symbol:str="BTC/USDT";market:str="crypto";timeframe:str="1h";limit:int=Field(500,ge=60,le=2000)
+class AdviceRequest(BaseModel):
+ signal:dict
+ context:str=""
 
 @app.get("/",response_class=HTMLResponse)
 def home():
@@ -32,7 +36,7 @@ def home():
  return p.read_text(encoding="utf-8") if p.exists() else "<h1>QUANTFORGE API</h1>"
 
 @app.get("/api/health")
-def health():return {"status":"ok","mode":"paper-only","live_trading":False,"version":"1.0.0"}
+def health():return {"status":"ok","mode":"paper-only","live_trading":False,"version":"1.1.0"}
 
 @app.get("/api/state")
 def state():return broker.state()
@@ -42,6 +46,9 @@ def events(limit:int=50):return store.recent(max(1,min(limit,200)))
 
 @app.get("/api/news")
 def news(limit:int=20):return headlines(limit=max(1,min(limit,50)))
+
+@app.post("/api/advice")
+async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
 
 @app.get("/api/market")
 def market(symbol:str="BTC/USDT",market:str="crypto",timeframe:str="1h",limit:int=300):
@@ -67,12 +74,20 @@ def scan(symbols:list[str]=["BTC/USDT","ETH/USDT","SOL/USDT"],market:str="crypto
  results=[]
  for symbol in symbols:
   try:
-   frame=market_data.candles(symbol,market,timeframe,300); signal=generate_signal(frame,symbol)
-   item={"symbol":symbol,"signal":signal.__dict__ if signal else None,"status":"ok"}
-   if signal:
-    store.log("signal",item);item["paper_execution"]=broker.open(signal)
+   frame=market_data.candles(symbol,market,timeframe,300)
+   # Update stops/targets against the newest available close before considering new entries.
+   last_price=float(frame.close.iloc[-1])
+   closed=broker.mark(symbol,last_price)
+   signals=generate_all_signals(frame,symbol)
+   chosen=max(signals,key=lambda s:s.confidence) if signals else None
+   item={"symbol":symbol,"status":"ok","signals":[s.__dict__ for s in signals],
+         "selected_signal":chosen.__dict__ if chosen else None,"closed_position":closed}
+   if chosen:
+    store.log("signal",item)
+    if not broker.paused and not broker.lock_reason:item["paper_execution"]=broker.open(chosen)
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
+ store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  return {"results":results,"state":broker.state()}
 
 @app.post("/api/pause")
