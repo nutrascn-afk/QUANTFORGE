@@ -49,12 +49,12 @@ def correlation_analysis(frames):
     returns={}
     for symbol,frame in (frames or {}).items():
         close=pd.to_numeric(frame["close"],errors="coerce").dropna()
-        if len(close)>=4: returns[symbol]=close.pct_change().dropna().tail(100).reset_index(drop=True)
+        if len(close)>=4: returns[symbol]=close.pct_change().dropna().tail(100)
     pairs=[]
     names=list(returns)
     for i,a in enumerate(names):
         for b in names[i+1:]:
-            joined=pd.concat([returns[a],returns[b]],axis=1).dropna()
+            joined=pd.concat([returns[a].rename(a),returns[b].rename(b)],axis=1,join="inner").dropna()
             if len(joined)<20:continue
             value=_finite(joined.iloc[:,0].corr(joined.iloc[:,1]),float("nan"))
             if math.isfinite(value):
@@ -103,4 +103,7 @@ def position_supervisor(position,frame,selected_signal=None):
     if adverse:reasons.append("EMA20/EMA50 alignment turned against position")
     if opposite:reasons.append("Opposite strategy signal detected")
     return {"status":"complete","action":action,"reason":"; ".join(reasons) if reasons else "No early-exit condition detected.",
-            "automatic_close":False,"note":"Advisory only. Existing stop-loss and take-profit remain authoritative."}
+            "adverse_trend":bool(adverse),"opposite_signal":bool(opposite),
+            "automatic_exit_eligible":bool(adverse and opposite),
+            "automatic_close":bool(adverse and opposite),
+            "note":"Paper early exit requires adverse EMA alignment AND an opposite strategy signal; hard stop/target remain first."}

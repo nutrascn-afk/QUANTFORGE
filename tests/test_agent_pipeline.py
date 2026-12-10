@@ -10,7 +10,9 @@ def test_pipeline_reports_all_specialists():
     names={stage["agent"] for stage in result["pipeline"]}
     assert {"market_validation","strategy_ensemble","risk_review","market_regime",
             "anomaly_detection","correlation_analysis","news_analysis",
-            "sentiment_analysis","position_supervisor"} <= names
+            "sentiment_analysis","position_supervisor","strategy_router","volatility_forecast",
+            "liquidity_proxy","pattern_recognition","execution_quality","black_swan_risk",
+            "portfolio_allocation","trade_review"} <= names
     assert result["specialists"]["position_supervisor"]["automatic_close"] is False
 
 def test_correlated_existing_position_blocks_new_entry():
