@@ -34,7 +34,7 @@ def test_memory_endpoint_is_available():
 def test_scan_accepts_market_and_symbol_query_parameters(monkeypatch):
     import pandas as pd
     import backend.main as main
-    index=pd.date_range("2025-01-01",periods=120,freq="h",tz="UTC")
+    index=pd.date_range(end=pd.Timestamp.now(tz="UTC"),periods=120,freq="h")
     close=pd.Series([100.0]*120,index=index)
     frame=pd.DataFrame({"open":close,"high":close+1,"low":close-1,"close":close,"volume":1000},index=index)
     monkeypatch.setattr(main.market_data,"candles",lambda symbol,market,timeframe,limit:frame)
