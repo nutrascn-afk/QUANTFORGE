@@ -2,7 +2,8 @@ import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
 from threading import RLock
-from fastapi import FastAPI,HTTPException,Query
+import hmac
+from fastapi import FastAPI,HTTPException,Query,Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,7 +60,7 @@ def home():
  return p.read_text(encoding="utf-8") if p.exists() else "<h1>QUANTFORGE API</h1>"
 
 @app.get("/api/health")
-def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"version":"1.1.0"}
+def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
 
 @app.get("/api/state")
 def state():
