@@ -312,7 +312,8 @@ def autorun_status():
  return {"enabled":settings.bot_autorun,"interval_seconds":settings.scan_interval_seconds,
          "symbols":settings.scan_symbols,"market":settings.scan_market,"timeframe":settings.scan_timeframe,
          "scan_scope":"all_markets","markets":{market:symbols for market,symbols in universe.items()},
-         "total_symbols":sum(len(symbols) for symbols in universe.values())}
+         "total_symbols":sum(len(symbols) for symbols in universe.values()),
+         "last_cycle":last_auto_scan_cycle}
 
 @app.get("/api/events")
 def events(limit:int=50):return store.recent(max(1,min(limit,200)))
