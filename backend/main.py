@@ -186,16 +186,15 @@ async def lifespan(app):
             restore_errors.append(f"Paper state restore failed: {exc}")
         if restore_errors:
             cloud_store.last_error="; ".join(restore_errors)
-    for event in store.recent(200):
-        if event.get("kind")=="auto_scan_cycle":
-            try:
-                import json
-                payload=json.loads(event.get("payload") or "{}")
-                global last_auto_scan_cycle
-                last_auto_scan_cycle={"ts":event.get("ts"),**payload}
-                break
-            except (TypeError,ValueError):
-                pass
+    event=store.last_event("auto_scan_cycle")
+    if event:
+        try:
+            import json
+            payload=json.loads(event.get("payload") or "{}")
+            global last_auto_scan_cycle
+            last_auto_scan_cycle={"ts":event.get("ts"),**payload}
+        except (TypeError,ValueError):
+            last_auto_scan_cycle=None
     tasks=[]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
     if settings.ai_daily_review_enabled and settings.gemini_api_keys:
