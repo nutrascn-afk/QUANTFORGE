@@ -53,7 +53,7 @@ Los candidatos solo se marcan como **elegibles para revisión humana** si supera
 Para activarlo:
 1. Crea una clave de Gemini API en [Google AI Studio](https://aistudio.google.com/apikey).
 2. En Render → servicio `quantforge-api` → Environment, añade `GEMINI_API_KEY` con tu primera clave. No la publiques ni la compartas por chat.
-3. Opcionalmente añade `GEMINI_API_KEY_2` con una segunda clave. QUANTFORGE alterna las claves entre peticiones y cambia a la otra si recibe errores de cuota, autenticación, servidor o red; cada clave se intenta como máximo una vez por petición. Los errores de solicitud (por ejemplo, modelo o formato incorrecto) no provocan rotación. Si ambas claves comparten el mismo proyecto/cuota de Google, la segunda no duplica necesariamente el límite disponible.
+3. Opcionalmente añade `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3` y `GEMINI_API_KEY_4` con claves de hasta cuatro proyectos. QUANTFORGE rota las claves entre peticiones y aplica failover acotado si una falla; cada clave única se intenta como máximo una vez por petición. Las claves del mismo proyecto comparten cuota, por lo que para disponer de límites de proyecto independientes deben pertenecer a proyectos distintos. Nunca publiques estos secretos.
 4. Opcionalmente configura `GEMINI_MODEL` (por defecto `gemini-3.1-flash-lite`) y `AI_DAILY_REVIEW_ENABLED=true`.
 5. Guarda los cambios y espera al redeploy. El endpoint autenticado `/api/ai/keys` muestra el número de claves configuradas y estadísticas agregadas, nunca sus valores. En el dashboard aparecerá el panel **QUANTFORGE AI**.
 
@@ -64,7 +64,7 @@ El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueb
 Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
 
 ## API principal
-- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
+- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/ai/keys`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
 - `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`
 
 ## Pruebas
