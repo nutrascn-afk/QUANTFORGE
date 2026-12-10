@@ -306,7 +306,8 @@ def supervise_open_positions_once():
              "checked":checked,"stale_data":stale,"errors":errors,"closed":closed_count,
              "interval_seconds":60,"mode":"paper-only"}
     last_position_supervision_cycle=summary
-    store.log("position_supervision_cycle",summary)
+    if positions or errors or stale:
+        store.log("position_supervision_cycle",summary)
     return summary
 
 
