@@ -152,6 +152,17 @@ def scan_all_markets():
 async def auto_scan_loop():
     while True:
         try:
+            previous=last_auto_scan_cycle
+            if previous and previous.get("ts"):
+                try:
+                    last_time=datetime.fromisoformat(previous["ts"].replace("Z","+00:00"))
+                    age=(datetime.now(timezone.utc)-last_time).total_seconds()
+                    remaining=settings.scan_interval_seconds-age
+                    if remaining>0:
+                        await asyncio.sleep(remaining)
+                        continue
+                except (TypeError,ValueError):
+                    pass
             await asyncio.to_thread(scan_all_markets)
         except Exception as exc:
             store.log("auto_scan_error",{"error":str(exc)})
