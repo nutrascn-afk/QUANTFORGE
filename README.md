@@ -99,3 +99,15 @@ The scan pipeline includes a regime-aware **Strategy Router** and deterministic 
 The dashboard also offers on-demand multi-timeframe comparison (15m, 1h, 1d), an indicative allocation preview, and trade-sequence analytics. Allocation outputs are research weights only and do not place orders. The liquidity module is an OHLCV proxy, not order-book depth. Execution quality uses configured fees/spread/slippage, not actual fills. Black-swan alerts are heuristics, not event predictions. Trade statistics are unreliable with small samples. Order-flow analysis remains unavailable until a reliable trade-tape/order-book feed is connected; macro-economic analysis likewise needs a dedicated calendar/fundamental data provider. These limitations are surfaced rather than filled with invented data.
 
 The expanded pipeline remains paper-only. The Strategy Router only selects among existing strategy signals and never creates one. The early-exit supervisor requires two independent conditions and cannot override the broker's risk lock. Multi-timeframe and portfolio allocation previews are advisory and do not execute trades.
+
+
+## Research laboratory
+
+The authenticated research endpoints and dashboard lab provide:
+- Chronological expanding-window walk-forward validation of the baseline strategy, with explicit test windows and configured cost assumptions.
+- A NumPy logistic-regression direction baseline trained on past OHLCV-derived features and evaluated on a later chronological holdout. It is research-only and is never connected to live or paper order generation.
+- Monte Carlo bootstrap scenarios from at least 10 closed paper trades, reporting final-equity and drawdown percentiles plus capital-depletion frequency.
+- Parallel price-shock scenarios for currently open paper positions.
+- Equal-weight historical portfolio VaR/CVaR and timestamp-aligned correlations.
+
+These tools are diagnostics, not predictive guarantees. Walk-forward and ML metrics can be unstable and can degrade out of sample. Monte Carlo assumes historical trade P/L is representative of future outcomes. Stress tests simplify execution, liquidity, correlations, gaps and margin. Portfolio VaR is a per-bar historical estimate, not annualized. None of these research results change the strategy, capital allocation, risk settings or open positions automatically.
