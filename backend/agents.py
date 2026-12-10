@@ -31,38 +31,42 @@ class AgentPipeline:
     def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
+            analysis_frame=frame.iloc[:-1] if len(frame)>1 else frame
+            closed_market_frames={name:(value.iloc[:-1] if len(value)>1 else value) for name,value in (market_frames or {symbol:frame}).items()}
             signals=generate_all_signals(frame,symbol)
-            regime=market_regime(frame)
+            regime=market_regime(analysis_frame)
             selected,router=route_strategy_signals(signals,regime)
             stages.append({"agent":"strategy_ensemble","status":"complete","detail":f"{len(signals)} candidate signals; router: {router['mode']}"})
             stages.append({"agent":"strategy_router","status":router["status"],"detail":router["reason"],"result":router})
             stages.append({"agent":"risk_review","status":"complete","detail":"Sizing and hard limits are applied by the paper broker."})
             stages.append({"agent":"market_regime","status":regime["status"],"detail":regime.get("regime","unknown"),"result":regime})
-            anomaly=anomaly_detection(frame)
+            anomaly=anomaly_detection(analysis_frame)
             stages.append({"agent":"anomaly_detection","status":anomaly["status"],"detail":anomaly.get("detail",""),"result":anomaly})
-            correlations=correlation_analysis(market_frames or {symbol:frame})
+            correlations=correlation_analysis(closed_market_frames)
             stages.append({"agent":"correlation_analysis","status":correlations["status"],"detail":f"{len(correlations['pairs'])} correlated pairs evaluated","result":correlations})
             news=news_analysis(news_items or [])
             stages.append({"agent":"news_analysis","status":news["status"],"detail":f"{news['headline_count']} headlines screened","result":news})
             sentiment=sentiment_analysis(news_items or [])
             stages.append({"agent":"sentiment_analysis","status":sentiment["status"],"detail":sentiment.get("label","unknown"),"result":sentiment})
             if position:
-                supervision=position_supervisor(position,frame,selected.__dict__ if selected else None)
+                supervision=position_supervisor(position,analysis_frame,selected.__dict__ if selected else None)
             else:
                 supervision={"status":"idle","action":"none","reason":"No open position for this symbol.","automatic_close":False}
             stages.append({"agent":"position_supervisor","status":supervision["status"],"detail":supervision["reason"],"result":supervision})
-            volatility=volatility_forecast(frame)
-            liquidity=liquidity_proxy(frame)
+            volatility=volatility_forecast(analysis_frame)
+            liquidity=liquidity_proxy(analysis_frame)
             patterns=pattern_recognition(frame)
             execution=execution_quality(**(execution_costs or {"fee_rate":0.001,"spread_bps":2,"slippage_bps":3}))
             black_swan=black_swan_risk(anomaly,news)
-            allocation=portfolio_allocation(market_frames or {symbol:frame})
+            allocation=portfolio_allocation(closed_market_frames)
             review=trade_review(closed_trades or [])
             for name,result in [("volatility_forecast",volatility),("liquidity_proxy",liquidity),("pattern_recognition",patterns),("execution_quality",execution),("black_swan_risk",black_swan),("portfolio_allocation",allocation),("trade_review",review)]:
                 stages.append({"agent":name,"status":result.get("status","complete"),"detail":result.get("note",result.get("level",result.get("method","completed"))),"result":result})
             gate_reasons=[]
             if anomaly.get("anomaly"):
                 gate_reasons.append("Abnormal return/volume detected; wait for the market feed/event to normalize.")
+            if black_swan.get("level")=="elevated":
+                gate_reasons.append("Combined price anomaly and risk headlines; black-swan safeguard blocks new entries.")
             held=set((open_positions or {}).keys())-{symbol}
             for pair in correlations.get("high_correlation_pairs",[]):
                 other=pair["b"] if pair["a"]==symbol else pair["a"] if pair["b"]==symbol else None
