@@ -40,6 +40,7 @@ latest_research={}
 latest_research_frames={}
 agent_last_runs={}
 last_auto_scan_cycle=None
+last_auto_scan_alert_fingerprint=None
 
 def persist_broker_state():
     if not cloud_store.enabled: return False
@@ -164,9 +165,28 @@ async def auto_scan_loop():
                         continue
                 except (TypeError,ValueError):
                     pass
-            await asyncio.to_thread(scan_all_markets)
+            cycle=await asyncio.to_thread(scan_all_markets)
+            global last_auto_scan_alert_fingerprint
+            failed=[item for item in cycle.get("markets",[]) if item.get("errors",0)>0]
+            fingerprint="|".join(f"{item.get('market')}:{item.get('errors')}" for item in failed)
+            if failed and fingerprint!=last_auto_scan_alert_fingerprint:
+                message="QUANTFORGE PAPER SCAN WARNING\\n"+ "\\n".join(
+                    f"{item.get('market')}: {item.get('errors')}/{item.get('requested')} errors"
+                    for item in failed
+                )
+                try:
+                    result=await asyncio.to_thread(notify,message)
+                    if result.get("sent"):
+                        store.log("auto_scan_alert_sent",{"markets":failed})
+                except Exception as alert_error:
+                    store.log("telegram_error",{"source":"auto_scan_alert","error":str(alert_error)})
+            last_auto_scan_alert_fingerprint=fingerprint or None
         except Exception as exc:
             store.log("auto_scan_error",{"error":str(exc)})
+            try:
+                await asyncio.to_thread(notify,"QUANTFORGE: automatic scan cycle failed. Check operations diagnostics.")
+            except Exception as alert_error:
+                store.log("telegram_error",{"source":"auto_scan_loop","error":str(alert_error)})
         await asyncio.sleep(settings.scan_interval_seconds)
 
 @asynccontextmanager
