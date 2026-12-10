@@ -162,13 +162,26 @@ async def lifespan(app):
     if cloud_store.enabled:
         try:
             store.import_cloud_events(cloud_store.load_events())
+        except Exception as exc:
+            cloud_store.last_error=f"Event history restore failed: {exc}"
+        try:
             snapshot=cloud_store.load_state()
             if snapshot:
                 with broker_lock: broker.restore_state(snapshot)
             else:
                 persist_broker_state()
         except Exception as exc:
-            cloud_store.last_error=str(exc)
+            cloud_store.last_error=f"Paper state restore failed: {exc}"
+    for event in store.recent(200):
+        if event.get("kind")=="auto_scan_cycle":
+            try:
+                import json
+                payload=json.loads(event.get("payload") or "{}")
+                global last_auto_scan_cycle
+                last_auto_scan_cycle={"ts":event.get("ts"),**payload}
+                break
+            except (TypeError,ValueError):
+                pass
     tasks=[]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
     if settings.ai_daily_review_enabled and settings.gemini_api_keys:
@@ -569,7 +582,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  persist_broker_state()
- return {"results":results,"state":broker.state(),"agent_count":21}
+ with broker_lock: state=broker.state()
+ return {"results":results,"state":state,"agent_count":21}
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
