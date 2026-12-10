@@ -123,6 +123,10 @@ def test_predictive_model_is_chronological_and_reports_calibration_and_drift():
     assert 0<=result["expected_calibration_error"]<=1
     assert "simple_momentum_accuracy" in result["model_comparison"]
     assert result["drift"]["status"] in {"normal","moderate","high"}
+    ensemble=result["research_ensemble"]
+    assert ensemble["direction"] in {"up","down","mixed"}
+    assert abs(sum(ensemble["weights"].values())-1.0)<1e-6
+    assert "not a probability" in ensemble["warning"]
     assert result["test_samples"]>0
 
 
