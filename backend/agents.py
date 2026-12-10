@@ -12,7 +12,8 @@ class AgentPipeline:
     """Three core stages, seventeen deterministic specialists and one on-demand Gemini reviewer."""
     def run(self, frame, symbol, market_frames=None, news_items=None, position=None,
             open_positions=None, trade_history=None, timeframe="1h",
-            fee_rate=.001, spread_bps=2, slippage_bps=3, order_book=None):
+            fee_rate=.001, spread_bps=2, slippage_bps=3, order_book=None,
+            macro_context=None):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
             regime=market_regime(frame)
@@ -44,9 +45,12 @@ class AgentPipeline:
             order_flow=order_flow_analysis(order_book)
             stages.append({"agent":"order_flow","status":order_flow["status"],
                 "detail":order_flow.get("note",order_flow.get("detail","")),"result":order_flow})
-            macro={"status":news["status"],"risk_headlines":news.get("risk_headlines",[]),
-                   "detail":"RSS headline event triage only; no licensed macro calendar or verified event feed is connected."}
-            stages.append({"agent":"macro_economics","status":macro["status"],"detail":macro["detail"],"result":macro})
+            macro=dict(macro_context or {"status":"pending","indicators":[]})
+            macro["risk_headlines"]=news.get("risk_headlines",[])
+            macro["news_status"]=news.get("status","unavailable")
+            macro["detail"]=f"{len(macro.get('indicators',[]))} public US macro indicators · {macro.get('status','unavailable')} · RSS risk headlines {len(macro['risk_headlines'])}"
+            stages.append({"agent":"macro_economics","status":macro.get("status","unavailable"),
+                "detail":macro["detail"],"result":macro})
             stages.append({"agent":"multi_timeframe","status":multi["status"],"detail":multi.get("alignment","unknown"),"result":multi})
             predictive=predictive_direction_model(frame)
             stages.append({"agent":"predictive_model","status":predictive["status"],
@@ -61,7 +65,7 @@ class AgentPipeline:
             stages.append({"agent":"trade_review","status":review["status"],"detail":f"{review.get('closed_trades',0)} closed trades in sample","result":review})
             black_swan=black_swan_risk(anomaly,news)
             stages.append({"agent":"black_swan","status":black_swan["status"],"detail":black_swan["level"],"result":black_swan})
-            risk=risk_throttle(volatility,anomaly,black_swan)
+            risk=risk_throttle(volatility,anomaly,black_swan,trade_history)
             stages[2]["detail"]="Hard broker limits plus volatility/event risk throttle: "+risk["reason"]
             stages.append({"agent":"ai_decision_support","status":"configured_on_demand","detail":"Gemini is called only when requested; no AI request is sent on every scan."})
             gate_reasons=[]

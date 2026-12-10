@@ -49,6 +49,11 @@ def test_risk_throttle_never_increases_base_risk_and_blocks_anomaly():
     assert risk_throttle({"volatility_regime":"expanding"})["risk_multiplier"]==.5
     assert risk_throttle({"volatility_regime":"expanding","recent_to_baseline_ratio":1.8})["risk_multiplier"]==.25
     assert risk_throttle({},{"anomaly":True})["risk_multiplier"]==0
+    three_losses=[{"pnl":-1},{"pnl":-2},{"pnl":-3}]
+    five_losses=three_losses+[{"pnl":-4},{"pnl":-5}]
+    assert risk_throttle({},trade_history=three_losses)["risk_multiplier"]==.5
+    blocked=risk_throttle({},trade_history=five_losses)
+    assert blocked["risk_multiplier"]==0 and blocked["status"]=="blocked"
 
 
 def test_derived_timeframes_use_real_ohlcv_resampling():
@@ -113,13 +118,20 @@ def test_paper_broker_scales_risk_and_only_tightens_stops():
     assert broker.positions["X"].stop==105
 
 
-def test_predictive_model_is_chronological_and_labels_uncalibrated_odds():
+def test_predictive_model_is_chronological_and_reports_calibration_and_drift():
     from backend.quant_research import predictive_direction_model
     result=predictive_direction_model(frame(600),horizon=5)
     assert result["status"]=="complete"
     assert 0<=result["probability_up"]<=1
     assert 0<=result["out_of_sample_brier"]<=1
-    assert result["calibration_status"]=="not_calibrated"
+    assert result["calibration_status"]=="platt_calibrated_chronological_holdout"
+    assert 0<=result["expected_calibration_error"]<=1
+    assert "simple_momentum_accuracy" in result["model_comparison"]
+    assert result["drift"]["status"] in {"normal","moderate","high"}
+    ensemble=result["research_ensemble"]
+    assert ensemble["direction"] in {"up","down","mixed"}
+    assert abs(sum(ensemble["weights"].values())-1.0)<1e-6
+    assert "not a probability" in ensemble["warning"]
     assert result["test_samples"]>0
 
 

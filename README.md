@@ -99,8 +99,41 @@ QUANTFORGE includes three core stages, seventeen deterministic specialists and o
 - **Execution Quality:** estimated fees, spread and slippage from configuration, not actual fills.
 - **Trade Review:** closed paper-trade expectancy, win rate, profit factor and loss streaks.
 - **Black Swan Risk:** heuristic combination of price anomalies and risk headlines; not a rare-event prediction.
-- **Predictive Model:** regularized logistic classifier with chronological holdout metrics and uncalibrated up/down odds. It is advisory only and does not change order decisions.
+- **Predictive Model:** regularized logistic classifier with chronological Platt calibration, reliability metrics, a momentum benchmark and feature-drift diagnostics. It is advisory only and does not change order decisions.
 - **Risk Throttle:** an internal control inside Risk Review halves or reduces configured risk during volatility expansion and blocks entries on severe anomaly/event flags. It never increases the configured base risk.
 
 A regime-aware Strategy Router prioritizes trend/breakout strategies in directional regimes and mean-reversion in sideways regimes. The research API exposes empirical conditional return frequencies, walk-forward folds, bootstrap Monte Carlo sensitivity, risk-of-ruin estimates and deterministic portfolio stress scenarios. These are historical statistics, not calibrated predictions. GET /api/research summarizes current cached research; POST /api/research/robustness runs a historical robustness report. Strategy experiments now evaluate up to five instruments in each of the six markets when data is available. The Quant Research Lab in the dashboard displays indicative allocations and Monte Carlo results.
 The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist findings; agent telemetry reports last execution and degraded/unavailable data instead of treating every module as successfully executed. Gemini review is available through `POST /api/ai/decision-support`. An optional three-perspective Gemini committee is available through `POST /api/ai/committee`; all three perspectives use the same configured model, are on-demand, and require human review. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
+
+## Portfolio risk and strategy research completion layer
+
+The Quant Research Lab now includes a portfolio-level historical risk report:
+- Gross and net notional exposure as a percentage of equity. The automatic risk throttle also halves risk after three consecutive closed losses and blocks new entries after five; existing stop/target management and broker hard limits remain in force.
+- Symbol concentration (HHI), market-level exposure, and pairwise return correlations.
+- One-bar historical 95% VaR and Expected Shortfall require at least 60 aligned return observations for every open position; 99% estimates require at least 250 aligned observations. The dashboard labels the horizon and reports bar intervals.
+- Deterministic parallel-shock stress scenarios include ±5%, ±10% and ±20% shocks; Monte Carlo ruin sensitivity remains a separate diagnostic.
+
+The same lab includes research-only candidate analysis for 20-bar momentum, OLS pairs-reversion z-scores, and ATR-sized adaptive grid levels. These candidates are deliberately **not connected to automatic entries**. Pairs z-scores do not establish cointegration, and grid levels do not model inventory, queue position, funding, or fills.
+
+The dashboard's Paper Execution Simulator estimates market/limit fills, participation-capped partial quantities, top-of-book spread when available, volatility/range-based slippage and market impact, and fees. It records estimates for audit but never submits or queues an order. OHLCV cannot model queue position, hidden liquidity, routing, or guaranteed fills.
+- Stock/ETF fundamentals are available on demand from a cached Yahoo Finance public company profile (24-hour cache). Coverage varies by ticker and fields may be stale or missing; they are not used to authorize or size trades.
+
+The predictive logistic model now uses chronological train/calibration/test partitions, Platt calibration, reliability bins, Brier score, a simple momentum benchmark, and feature Population Stability Index drift diagnostics. Calibrated probabilities are still experimental and can decay when market regimes change. A separate directional ensemble weights the calibrated logistic and momentum votes by positive out-of-sample skill; its score is explicitly not a probability and is not connected to execution.
+
+## Operations, market data and persistence
+
+- `GET /api/operations` exposes paper-only mode, autorun, scan cycle coverage, specialist execution telemetry, Supabase status, configured Gemini key count, and recent errors. It also reports Render's deployed branch and commit SHA so the running service can be compared with the merged GitHub revision.
+- `GET /api/research/strategies` exposes research-only strategy candidates.
+- `GET /api/research/macro` exposes cached public FRED indicators (policy rate, 10-year yield, unemployment, CPI, VIX and broad dollar index); the macro specialist receives this context and refreshes it every six hours. These are lagged context indicators, not a release calendar or trading signals.
+- `GET /api/research/fundamentals?symbol=AAPL&market=stock` exposes an on-demand, 24-hour-cached Yahoo Finance fundamental snapshot for stocks and ETFs. Fields may be missing or stale and are not valuation signals.
+- `POST /api/research/execution-sim` estimates market/limit fills, participation, spread, volatility slippage, impact and fees from the last completed candle and optional public crypto top-of-book. It never submits or queues an order.
+- `GET /api/portfolio/history` returns persistent portfolio snapshots captured at the end of each market scan. The dashboard still samples live valuation every 10 seconds while open; the persistent history is at scan cadence, not a 10-second tick archive.
+- Scan execution is serialized separately from broker state mutations, so public market downloads no longer hold the broker lock. Cloud persistence calls are made after releasing the broker lock.
+- The last completed all-market scan is restored from the event log after restart; autorun waits only the remaining interval instead of immediately repeating a just-completed cycle.
+- Supabase startup restoration attempts event-history import and paper-state restoration independently. Event recovery loads the newest bounded history and replays it chronologically.
+- Yahoo Finance 4-hour requests are derived from hourly OHLCV bars; all providers pass OHLCV validation before strategy analysis.
+- RSS news is deduplicated by normalized headline and incomplete/very short items are filtered. This is metadata quality triage only, not a fact-checking or misinformation detector.
+
+The 95%/99% VaR and Expected Shortfall outputs are historical estimates, not guarantees. They cannot capture future gaps, market closures, provider outages, liquidation cascades, or unknown events. Public market data may be delayed or unavailable. Render Free can sleep/restart and does not guarantee continuous 24/7 execution; the scan loop starts only while the service process is running.
+
+All automatic execution remains paper-only. No broker adapter, real-money order route, or live-trading switch is included. New strategy candidates are not auto-enabled based on a backtest alone.

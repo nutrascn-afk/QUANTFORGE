@@ -13,7 +13,7 @@ class PaperBroker:
         self.initial_balance=float(balance); self.cash=float(balance); self.fee=fee_rate
         self.cost=(spread_bps+slippage_bps)/10000; self.risk_fraction=risk_fraction
         self.max_exposure=max_exposure; self.max_daily_loss=max_daily_loss; self.max_drawdown=max_drawdown
-        self.positions={}; self.trades=[]; self.marks={}; self.peak_equity=float(balance); self.day=date.today()
+        self.positions={}; self.trades=[]; self.marks={}; self.peak_equity=float(balance); self.day=datetime.now(timezone.utc).date()
         self.day_start_equity=float(balance); self.paused=False; self.lock_reason=None
     def export_state(self):
         return {"version":1,"initial_balance":self.initial_balance,"cash":self.cash,"positions":[asdict(p) for p in self.positions.values()],
@@ -32,7 +32,7 @@ class PaperBroker:
         if cash<0 or initial<=0: raise ValueError("Invalid persisted paper balance.")
         self.cash=cash; self.initial_balance=initial; self.positions=positions
         self.trades=list(state.get("trades",[])); self.marks={str(k):float(v) for k,v in state.get("marks",{}).items()}
-        self.peak_equity=float(state.get("peak_equity",initial)); self.day=date.fromisoformat(state.get("day",date.today().isoformat()))
+        self.peak_equity=float(state.get("peak_equity",initial)); self.day=date.fromisoformat(state.get("day",datetime.now(timezone.utc).date().isoformat()))
         self.day_start_equity=float(state.get("day_start_equity",initial)); self.paused=bool(state.get("paused",False))
         self.lock_reason=state.get("lock_reason")
 
@@ -107,8 +107,11 @@ class PaperBroker:
         self.trades.append(trade); self._check_limits()
         return {"closed":True,**trade}
     def _check_limits(self):
-        today=date.today(); equity=self._equity()
-        if today!=self.day:self.day,self.day_start_equity=today,equity
+        today=datetime.now(timezone.utc).date(); equity=self._equity()
+        if today!=self.day:
+            self.day,self.day_start_equity=today,equity
+            if self.lock_reason=="Daily loss limit reached.":
+                self.lock_reason=None
         self.peak_equity=max(self.peak_equity,equity)
         daily=(self.day_start_equity-equity)/max(self.day_start_equity,1)
         dd=(self.peak_equity-equity)/max(self.peak_equity,1)

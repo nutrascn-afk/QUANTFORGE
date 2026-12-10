@@ -124,20 +124,38 @@ def multi_timeframe_analysis(frames_by_timeframe):
 
 
 
-def risk_throttle(volatility, anomaly=None, black_swan=None):
+def risk_throttle(volatility, anomaly=None, black_swan=None, trade_history=None):
     """Conservative deterministic risk multiplier; never increases configured base risk."""
     level=(black_swan or {}).get("level","normal")
     expanding=(volatility or {}).get("volatility_regime")=="expanding"
     ratio=_num((volatility or {}).get("recent_to_baseline_ratio"),1.0)
     if bool((anomaly or {}).get("anomaly")) or level=="elevated":
-        return {"status":"blocked","risk_multiplier":0.0,"reason":"Anomaly or elevated event-risk flag."}
+        return {"status":"blocked","risk_multiplier":0.0,"reason":"Anomaly or elevated event-risk flag.","loss_streak":0}
+    multiplier=1.0
+    reasons=[]
     if expanding and ratio>=1.5:
-        return {"status":"throttled","risk_multiplier":0.25,"reason":"Volatility expansion above 1.5x baseline."}
-    if expanding:
-        return {"status":"throttled","risk_multiplier":0.5,"reason":"Volatility expansion; position risk halved."}
+        multiplier=min(multiplier,0.25);reasons.append("Volatility expansion above 1.5x baseline.")
+    elif expanding:
+        multiplier=min(multiplier,0.5);reasons.append("Volatility expansion; position risk halved.")
     if level=="watch":
-        return {"status":"throttled","risk_multiplier":0.5,"reason":"Elevated event or anomaly watch."}
-    return {"status":"normal","risk_multiplier":1.0,"reason":"Base risk budget retained; never increased."}
+        multiplier=min(multiplier,0.5);reasons.append("Elevated event or anomaly watch.")
+    streak=0
+    for trade in reversed(list(trade_history or [])[-20:]):
+        if _num(trade.get("pnl"))<0:
+            streak+=1
+        else:
+            break
+    if streak>=5:
+        return {"status":"blocked","risk_multiplier":0.0,
+                "reason":"Five consecutive closed losses; new entries blocked pending recovery.",
+                "loss_streak":streak}
+    if streak>=3:
+        multiplier=min(multiplier,0.5)
+        reasons.append("Three or more consecutive closed losses; risk halved.")
+    return {"status":"throttled" if multiplier<1 else "normal",
+            "risk_multiplier":multiplier,
+            "reason":" ".join(reasons) if reasons else "Base risk budget retained; never increased.",
+            "loss_streak":streak}
 
 
 def derive_timeframe_frames(frame, source_timeframe="1h"):
@@ -262,10 +280,10 @@ def order_flow_analysis(order_book, depth_levels=10):
 
 
 def predictive_direction_model(frame, horizon=5):
-    """Small regularized logistic model with chronological holdout and uncalibrated odds."""
+    """Chronological logistic model with a separate Platt calibration window and untouched test fold."""
     import numpy as np
     data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
-    if data is None or len(data)<180:
+    if data is None or len(data)<220:
         return {"status":"insufficient_data","horizon_bars":horizon,"sample_size":0}
     close=pd.to_numeric(data["close"],errors="coerce")
     high=pd.to_numeric(data["high"],errors="coerce")
@@ -275,10 +293,8 @@ def predictive_direction_model(frame, horizon=5):
     ema20=close.ewm(span=20,adjust=False).mean()
     ema50=close.ewm(span=50,adjust=False).mean()
     features=pd.DataFrame({
-        "return_1":returns,
-        "return_5":close.pct_change(5),
-        "return_20":close.pct_change(20),
-        "volatility_20":returns.rolling(20).std(),
+        "return_1":returns,"return_5":close.pct_change(5),
+        "return_20":close.pct_change(20),"volatility_20":returns.rolling(20).std(),
         "ema_gap":(ema20-ema50)/close.replace(0,np.nan),
         "range_pct":(high-low)/close.replace(0,np.nan),
         "volume_change":volume/(volume.rolling(20).median().replace(0,np.nan))-1,
@@ -287,12 +303,17 @@ def predictive_direction_model(frame, horizon=5):
     target=(forward>0).astype(float).where(forward.notna())
     samples=features.join(target.rename("target")).replace([np.inf,-np.inf],np.nan).dropna()
     current=features.replace([np.inf,-np.inf],np.nan).dropna()
-    if len(samples)<120 or current.empty:
+    if len(samples)<150 or current.empty:
         return {"status":"insufficient_sample","horizon_bars":horizon,"sample_size":len(samples)}
-    x=samples[features.columns].to_numpy(dtype=float);y=samples["target"].to_numpy(dtype=float)
-    split=max(80,min(len(x)-20,int(len(x)*.7)))
+    x=samples[features.columns].to_numpy(dtype=float)
+    y=samples["target"].to_numpy(dtype=float)
+    test_start=max(100,min(len(x)-30,int(len(x)*.70)))
+    calibration_start=max(80,int(test_start*.80))
+    if test_start-calibration_start<20 or len(x)-test_start<30:
+        return {"status":"insufficient_calibration_sample","horizon_bars":horizon,"sample_size":len(samples)}
     def fit(x_train,y_train):
-        mean=x_train.mean(axis=0);scale=x_train.std(axis=0);scale=np.where(scale<1e-9,1.0,scale)
+        mean=x_train.mean(axis=0);scale=x_train.std(axis=0)
+        scale=np.where(scale<1e-9,1.0,scale)
         z=(x_train-mean)/scale;weights=np.zeros(z.shape[1]);bias=0.0
         for _ in range(600):
             p=1/(1+np.exp(-np.clip(z@weights+bias,-30,30)))
@@ -300,24 +321,98 @@ def predictive_direction_model(frame, horizon=5):
             weights-=.08*((z.T@error)/len(z)+.02*weights)
             bias-=.08*float(error.mean())
         return mean,scale,weights,bias
-    mean,scale,weights,bias=fit(x[:split],y[:split])
-    test_x=(x[split:]-mean)/scale
-    test_p=1/(1+np.exp(-np.clip(test_x@weights+bias,-30,30)))
-    oos_accuracy=float(((test_p>=.5)==y[split:]).mean())
-    oos_brier=float(np.mean((test_p-y[split:])**2))
-    full_mean,full_scale,full_weights,full_bias=fit(x,y)
-    latest=(current.iloc[-1].to_numpy(dtype=float)-full_mean)/full_scale
-    probability=float(1/(1+np.exp(-np.clip(latest@full_weights+full_bias,-30,30))))
-    return {"status":"complete","model":"regularized_logistic_regression","horizon_bars":int(horizon),
-        "sample_size":int(len(samples)),"train_samples":int(split),"test_samples":int(len(x)-split),
+    def raw_probability(x_values,model):
+        mean,scale,weights,bias=model
+        z=(x_values-mean)/scale
+        return 1/(1+np.exp(-np.clip(z@weights+bias,-30,30)))
+    def logit(probability):
+        p=np.clip(probability,1e-6,1-1e-6)
+        return np.log(p/(1-p))
+    def fit_platt(raw,y_cal):
+        logits=logit(raw);slope=1.0;intercept=0.0
+        for _ in range(800):
+            calibrated=1/(1+np.exp(-np.clip(slope*logits+intercept,-30,30)))
+            error=calibrated-y_cal
+            slope-=.03*(float(np.mean(error*logits))+.001*slope)
+            intercept-=.03*float(np.mean(error))
+        return float(slope),float(intercept)
+    base_model=fit(x[:calibration_start],y[:calibration_start])
+    calibration_raw=raw_probability(x[calibration_start:test_start],base_model)
+    platt=fit_platt(calibration_raw,y[calibration_start:test_start])
+    def calibrated(raw):
+        return 1/(1+np.exp(-np.clip(platt[0]*logit(raw)+platt[1],-30,30)))
+    test_raw=raw_probability(x[test_start:],base_model)
+    test_p=calibrated(test_raw)
+    test_y=y[test_start:]
+    accuracy=float(((test_p>=.5)==test_y).mean())
+    brier=float(np.mean((test_p-test_y)**2))
+    prevalence=float(np.mean(y[:calibration_start]))
+    baseline_brier=float(np.mean((prevalence-test_y)**2))
+    bins=[]
+    for lower in np.linspace(0,0.8,5):
+        upper=lower+0.2
+        mask=(test_p>=lower)&((test_p<upper) if upper<1 else (test_p<=upper))
+        if mask.any():
+            bins.append({"lower":round(float(lower),2),"upper":round(float(upper),2),
+                         "mean_probability":round(float(test_p[mask].mean()),4),
+                         "observed_frequency":round(float(test_y[mask].mean()),4),
+                         "samples":int(mask.sum())})
+    ece=sum(item["samples"]*abs(item["mean_probability"]-item["observed_frequency"]) for item in bins)/max(len(test_y),1)
+    latest_raw=raw_probability(current.iloc[-1].to_numpy(dtype=float).reshape(1,-1),base_model)[0]
+    probability=float(calibrated(np.asarray([latest_raw]))[0])
+    momentum_index=list(features.columns).index("return_20")
+    momentum_prediction=(x[test_start:,momentum_index]>0).astype(float)
+    momentum_accuracy=float((momentum_prediction==test_y).mean())
+    logistic_vote=1.0 if probability>=0.5 else 0.0
+    momentum_vote=1.0 if float(current.iloc[-1]["return_20"])>0 else 0.0
+    logistic_skill=max(0.0,accuracy-0.5)
+    momentum_skill=max(0.0,momentum_accuracy-0.5)
+    skill_total=logistic_skill+momentum_skill
+    logistic_weight=logistic_skill/skill_total if skill_total>1e-9 else 0.5
+    momentum_weight=1.0-logistic_weight
+    ensemble_score=logistic_weight*logistic_vote+momentum_weight*momentum_vote
+    ensemble_direction="up" if ensemble_score>=0.55 else "down" if ensemble_score<=0.45 else "mixed"
+    drift_rows=[]
+    reference=x[:calibration_start]
+    recent=x[-min(60,len(x)):]
+    for column_index,column_name in enumerate(features.columns):
+        expected=reference[:,column_index];observed=recent[:,column_index]
+        cuts=np.unique(np.quantile(expected,np.linspace(0,1,11)))
+        if len(cuts)<3:
+            continue
+        cuts[0],cuts[-1]=-np.inf,np.inf
+        expected_counts=np.histogram(expected,bins=cuts)[0].astype(float)
+        observed_counts=np.histogram(observed,bins=cuts)[0].astype(float)
+        expected_share=np.maximum(expected_counts/max(expected_counts.sum(),1),1e-4)
+        observed_share=np.maximum(observed_counts/max(observed_counts.sum(),1),1e-4)
+        psi=float(np.sum((observed_share-expected_share)*np.log(observed_share/expected_share)))
+        drift_rows.append({"feature":column_name,"psi":round(psi,4)})
+    drift_score=float(np.mean([item["psi"] for item in drift_rows])) if drift_rows else 0.0
+    drift_status="high" if drift_score>=.25 else "moderate" if drift_score>=.10 else "normal"
+    return {"status":"complete","model":"regularized_logistic_regression",
+        "horizon_bars":int(horizon),"sample_size":int(len(samples)),
+        "train_samples":int(calibration_start),"calibration_samples":int(test_start-calibration_start),
+        "test_samples":int(len(x)-test_start),
         "probability_up":round(probability,4),"probability_down":round(1-probability,4),
         "model_direction":"up" if probability>=.55 else "down" if probability<=.45 else "uncertain",
-        "out_of_sample_accuracy":round(oos_accuracy,4),"out_of_sample_brier":round(oos_brier,4),
-        "calibration_status":"not_calibrated",
-        "warning":"Experimental historical classifier. Probabilities are uncalibrated, may drift, and are not trade instructions."}
+        "out_of_sample_accuracy":round(accuracy,4),"out_of_sample_brier":round(brier,4),
+        "baseline_brier":round(baseline_brier,4),"expected_calibration_error":round(float(ece),4),
+        "model_comparison":{"logistic_calibrated_accuracy":round(accuracy,4),
+            "simple_momentum_accuracy":round(momentum_accuracy,4),
+            "momentum_baseline":"sign of 20-bar return; not a calibrated probability"},
+        "research_ensemble":{"direction":ensemble_direction,"directional_score":round(ensemble_score,4),
+            "weights":{"logistic":round(logistic_weight,4),"momentum":round(momentum_weight,4)},
+            "holdout_accuracies":{"logistic":round(accuracy,4),"momentum":round(momentum_accuracy,4)},
+            "weighting":"Normalized positive out-of-sample accuracy skill above 50%; equal weights when neither model shows positive skill.",
+            "warning":"Directional research ensemble only; score is not a probability and is not connected to trade execution."},
+        "calibration_bins":bins,"calibration_status":"platt_calibrated_chronological_holdout",
+        "drift":{"status":drift_status,"mean_population_stability_index":round(drift_score,4),
+                 "features":drift_rows,"window_samples":int(len(recent))},
+        "warning":"Experimental calibrated logistic model using a chronological calibration window and untouched test fold. Calibration can decay under regime drift; not a trade instruction."}
 
 
-def portfolio_stress_test(positions, marks=None, shocks=(-.10,-.05,.05,.10),
+
+def portfolio_stress_test(positions, marks=None, shocks=(-.20,-.10,-.05,.05,.10,.20),
                           fee_rate=.001, transaction_cost_bps=5):
     """Deterministic mark-to-market shocks for current paper positions."""
     marks=marks or {}
@@ -334,14 +429,15 @@ def portfolio_stress_test(positions, marks=None, shocks=(-.10,-.05,.05,.10),
         side=p.side if hasattr(p,"side") else p.get("side")
         direction=1 if side=="long" else -1
         mark=_num(marks.get(symbol,entry),entry)
+        entry_fee=_num(getattr(p,"entry_fee",p.get("entry_fee",0) if isinstance(p,dict) else 0))
         gross_exposure+=abs(mark*quantity)
-        normalized.append((symbol,entry,quantity,direction,mark))
+        normalized.append((symbol,entry,quantity,direction,mark,entry_fee))
     for shock in shocks:
         pnl=0.0
-        for symbol,entry,quantity,direction,mark in normalized:
+        for symbol,entry,quantity,direction,mark,entry_fee in normalized:
             shocked=mark*(1+float(shock))
             exit_price=shocked*(1-cost if direction==1 else 1+cost)
-            pnl+=(exit_price-entry)*quantity*direction-abs(exit_price*quantity)*fee
+            pnl+=(exit_price-entry)*quantity*direction-entry_fee-abs(exit_price*quantity)*fee
         scenarios.append({"shock_pct":round(float(shock)*100,2),"estimated_net_pnl":round(pnl,2),
                           "note":"Instant parallel price shock; ignores correlations, gaps, liquidity and forced liquidation."})
     return {"status":"indicative_stress_test","position_count":len(normalized),
