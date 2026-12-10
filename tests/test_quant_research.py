@@ -46,3 +46,10 @@ def test_strategy_router_abstains_when_no_signal_matches_regime():
     selected,route=route_strategy_signals([signal],{"regime":"bullish"})
     assert selected is None
     assert route["mode"]=="trend_following"
+
+
+def test_volatility_risk_multiplier_only_reduces_base_risk():
+    assert volatility_risk_multiplier({"status":"complete","volatility_regime":"expanding","atr_pct":1})==.5
+    assert volatility_risk_multiplier({"status":"complete","volatility_regime":"stable","atr_pct":4})==.75
+    assert volatility_risk_multiplier({"status":"complete","volatility_regime":"stable","atr_pct":1})==1.0
+    assert volatility_risk_multiplier({"status":"insufficient_data"})==.5
