@@ -87,15 +87,18 @@ def strategy_lab_report(frames, markets=None, max_pairs=20):
     grouped = {}
     for s in symbols:
         grouped.setdefault(markets.get(s, "unknown"), []).append(s)
+    per_market_limit=max(1, max_pairs // max(len(grouped), 1))
     for market, members in grouped.items():
+        market_count=0
         for i, a in enumerate(members):
             for b in members[i+1:]:
                 result = pairs_reversion_candidate(frames[a], frames[b], a, b)
                 if result.get("status") in {"candidate", "no_signal"}:
                     pairs.append({"market": market, **result})
-                if len(pairs) >= max_pairs:
+                    market_count+=1
+                if market_count >= per_market_limit or len(pairs) >= max_pairs:
                     break
-            if len(pairs) >= max_pairs:
+            if market_count >= per_market_limit or len(pairs) >= max_pairs:
                 break
         if len(pairs) >= max_pairs:
             break
