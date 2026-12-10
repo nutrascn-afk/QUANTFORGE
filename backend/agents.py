@@ -91,7 +91,7 @@ class AgentPipeline:
 
 async def gemini_decision_support(signals,context,model,api_keys=()):
     """One bounded Gemini second-opinion call. It never authorizes or executes orders."""
-    if not api_keys: raise ValueError("Set GEMINI_API_KEY or GEMINI_API_KEY_2 in the environment.")
+    if not api_keys: raise ValueError("Set GEMINI_API_KEY and optional GEMINI_API_KEY_2 through GEMINI_API_KEY_4 in the environment.")
     prompt=("Act as a cautious quantitative risk reviewer. Assess these PAPER-TRADING candidate signals "
       "and context. Return Spanish JSON with overall_assessment, per_signal (symbol, concerns, verdict), "
       "and limitations. Verdict must be review_only, reject_for_review, or insufficient_data. "
