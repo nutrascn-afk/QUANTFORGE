@@ -216,8 +216,8 @@ def agent_status():
   {"id":"market_regime","name":"Market Regime","status":"active","mode":"automatic"},
   {"id":"anomaly_detection","name":"Anomaly Detection","status":"active","mode":"automatic"},
   {"id":"correlation_analysis","name":"Correlation Analysis","status":"active","mode":"automatic"},
-  {"id":"news_analysis","name":"News Analysis","status":"active" if headlines(limit=1).get("items") else "waiting_for_feed","mode":"automatic"},
-  {"id":"sentiment_analysis","name":"Sentiment Analysis","status":"active" if headlines(limit=1).get("items") else "waiting_for_feed","mode":"automatic"},
+  {"id":"news_analysis","name":"News Analysis","status":"active","mode":"automatic"},
+  {"id":"sentiment_analysis","name":"Sentiment Analysis","status":"active","mode":"automatic"},
   {"id":"position_supervisor","name":"Position Supervisor","status":"active","mode":"advisory_only"},
   {"id":"ai_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_key else "not_configured","mode":"on_demand"}
  ],"safety":"paper-only; specialist outputs do not bypass broker risk controls"}
