@@ -126,6 +126,7 @@ The predictive logistic model now uses chronological train/calibration/test part
 - The last completed all-market scan is restored from the event log after restart; autorun waits only the remaining interval instead of immediately repeating a just-completed cycle.
 - Supabase startup restoration attempts event-history import and paper-state restoration independently. Event recovery loads the newest bounded history and replays it chronologically.
 - Yahoo Finance 4-hour requests are derived from hourly OHLCV bars; all providers pass OHLCV validation before strategy analysis.
+- RSS news is deduplicated by normalized headline and incomplete/very short items are filtered. This is metadata quality triage only, not a fact-checking or misinformation detector.
 
 The 95%/99% VaR and Expected Shortfall outputs are historical estimates, not guarantees. They cannot capture future gaps, market closures, provider outages, liquidation cascades, or unknown events. Public market data may be delayed or unavailable. Render Free can sleep/restart and does not guarantee continuous 24/7 execution; the scan loop starts only while the service process is running.
 
