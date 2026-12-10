@@ -4,11 +4,25 @@ from datetime import datetime, timezone
 import httpx
 
 
+def normalize_project_url(url):
+    """Accept either the Supabase project URL or a URL ending in /rest/v1.
+
+    PostgREST paths are appended by this module, so keeping /rest/v1 in the
+    configured base URL would produce the invalid /rest/v1/rest/v1/... path.
+    Repeated suffixes are removed defensively to repair previously copied URLs.
+    """
+    normalized = (url or "").strip().rstrip("/")
+    suffix = "/rest/v1"
+    while normalized.lower().endswith(suffix):
+        normalized = normalized[:-len(suffix)].rstrip("/")
+    return normalized
+
+
 class SupabasePersistence:
     """Server-only persistence for paper broker state and event history."""
 
     def __init__(self, url="", secret_key=""):
-        self.url = url.rstrip("/")
+        self.url = normalize_project_url(url)
         self.secret_key = secret_key
         self.enabled = bool(self.url and self.secret_key)
         self.last_error = None
