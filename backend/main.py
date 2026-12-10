@@ -512,7 +512,7 @@ AGENT_ROSTER=[
  ("liquidity","Liquidity Proxy","automatic"),
  ("volatility_forecast","Volatility Forecast","automatic"),
  ("order_flow","Order Flow","requires_order_book_data"),
- ("macro_economics","Macro Economics","rss_event_triage"),
+ ("macro_economics","Macro Economics","public_fred_data_plus_rss_event_triage"),
  ("multi_timeframe","Multi-Timeframe","derived_from_ohlcv"),
  ("predictive_model","Predictive Model","platt_calibrated_logistic_with_drift_monitor"),
  ("pattern_recognition","Pattern Recognition","automatic"),
