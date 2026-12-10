@@ -164,3 +164,26 @@ def test_execution_simulator_limit_order_requires_candle_touch():
     marketable = simulate_execution(frame, "buy", 10, "limit", reference * 1.10)
     assert marketable["status"] in {"filled", "partial"}
     assert marketable["fill_price"] <= reference
+
+
+def test_cost_adjusted_momentum_backtest_uses_next_bar_and_reports_metrics():
+    from backend.strategy_lab import backtest_momentum_candidate
+    result = backtest_momentum_candidate(make_frame(240, drift=0.002), "A")
+    assert result["status"] == "complete"
+    assert result["net_of_estimated_costs"] is True
+    assert result["trade_entries"] >= 1
+    assert result["total_return"] > 0
+    assert result["max_drawdown"] >= 0
+
+
+def test_pairs_reversion_backtest_reports_cost_adjusted_metrics():
+    from backend.strategy_lab import backtest_pairs_reversion
+    result = backtest_pairs_reversion(
+        make_frame(220, drift=0.0005),
+        make_frame(220, drift=0.0004, phase=0.5),
+        "A", "B",
+    )
+    assert result["status"] == "complete"
+    assert result["net_of_estimated_costs"] is True
+    assert result["observations"] >= 100
+    assert "cointegration" in result["warning"]
