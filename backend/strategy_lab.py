@@ -132,12 +132,14 @@ def backtest_pairs_reversion(frame_a, frame_b, symbol_a, symbol_b,
     if len(joined) < max(lookback, 100):
         return {"status": "insufficient_aligned_data", "pair": [symbol_a, symbol_b]}
     log_a, log_b = np.log(joined.a), np.log(joined.b)
-    covariance = log_a.rolling(lookback).cov(log_b)
-    variance = log_b.rolling(lookback).var().replace(0, np.nan)
+    hedge_window=max(40,lookback//2)
+    z_window=max(40,lookback//2)
+    covariance = log_a.rolling(hedge_window).cov(log_b)
+    variance = log_b.rolling(hedge_window).var().replace(0, np.nan)
     beta = covariance / variance
     spread = log_a - beta * log_b
-    mean = spread.rolling(lookback).mean()
-    std = spread.rolling(lookback).std(ddof=1).replace(0, np.nan)
+    mean = spread.rolling(z_window).mean()
+    std = spread.rolling(z_window).std(ddof=1).replace(0, np.nan)
     z = (spread - mean) / std
     raw_positions = []
     state = 0.0
