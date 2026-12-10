@@ -119,7 +119,10 @@ def test_predictive_model_is_chronological_and_labels_uncalibrated_odds():
     assert result["status"]=="complete"
     assert 0<=result["probability_up"]<=1
     assert 0<=result["out_of_sample_brier"]<=1
-    assert result["calibration_status"]=="not_calibrated"
+    assert result["calibration_status"]=="platt_calibrated_chronological_holdout"
+    assert 0<=result["expected_calibration_error"]<=1
+    assert "simple_momentum_accuracy" in result["model_comparison"]
+    assert result["drift"]["status"] in {"normal","moderate","high"}
     assert result["test_samples"]>0
 
 
