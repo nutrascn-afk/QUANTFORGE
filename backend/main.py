@@ -28,6 +28,7 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .strategy_lab import strategy_lab_report
+from .execution_sim import simulate_execution
 
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
@@ -263,6 +264,15 @@ class DecisionSupportRequest(BaseModel):
  signals:list[dict]
  context:str=""
 
+class ExecutionSimulationRequest(BaseModel):
+ symbol:str
+ market:str="crypto"
+ timeframe:str="1h"
+ side:str="buy"
+ quantity:float=Field(gt=0,le=1e12)
+ order_type:str="market"
+ limit_price:float|None=Field(default=None,gt=0)
+
 @app.get("/",response_class=HTMLResponse)
 def home():
  p=static_dir/"index.html"
@@ -325,6 +335,29 @@ class RobustnessRequest(BaseModel):
 def research_strategies():
     markets={symbol:item.get("market","unknown") for symbol,item in latest_research.items()}
     return strategy_lab_report(dict(latest_research_frames),markets,max_pairs=20)
+
+@app.post("/api/research/execution-sim")
+def execution_simulation(req:ExecutionSimulationRequest):
+    if req.market not in {"crypto","forex","stock","etf","commodity","index"}:
+        raise HTTPException(400,"Unsupported market category.")
+    try:
+        frame=market_data.candles(req.symbol,req.market,req.timeframe,300)
+        order_book=None
+        if req.market=="crypto":
+            try: order_book=market_data.order_book(req.symbol,req.market,20)
+            except Exception: order_book=None
+        result=simulate_execution(frame,req.side,req.quantity,req.order_type,req.limit_price,
+            settings.spread_bps,settings.slippage_bps,settings.fee_rate,order_book)
+        result["symbol"]=req.symbol
+        result["market"]=req.market
+        result["timeframe"]=req.timeframe
+        store.log("execution_simulation",result)
+        return result
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    except Exception as exc:
+        store.log("execution_simulation_error",{"symbol":req.symbol,"market":req.market,"error":str(exc)})
+        raise HTTPException(502,f"Execution simulation unavailable: {exc}")
 
 @app.get("/api/operations")
 def operations_status():
