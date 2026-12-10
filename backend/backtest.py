@@ -29,7 +29,7 @@ def run_backtest(frame,initial_balance=10000,fee_rate=.001,spread_bps=2,slippage
                 exit_px=px*(1-cost if side=="long" else 1+cost)
                 fee=qty*exit_px*fee_rate
                 pnl=qty*(exit_px-entry)*(1 if side=="long" else -1)-entry_fee-fee
-                cash+=qty*exit_px-fee
+                cash+=qty*(exit_px if side=="long" else 2*entry-exit_px)-fee
                 trades.append({"side":side,"entry":entry,"exit":exit_px,"quantity":qty,"pnl":pnl,"fees":entry_fee+fee})
                 qty=0;entry_fee=0;side=None
         mark=float(close.iloc[i])
