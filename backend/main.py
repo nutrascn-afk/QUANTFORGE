@@ -513,23 +513,29 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
- persist_broker_state()
  return {"results":results,"state":broker.state(),"agent_count":17}
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
- with broker_lock:return _scan_impl(symbols,market,timeframe)
+ with broker_lock:
+  result=_scan_impl(symbols,market,timeframe)
+ persist_broker_state()
+ return result
 
 @app.post("/api/pause")
 def pause():
  with broker_lock:
-  broker.paused=True;store.log("control",{"paused":True});persist_broker_state();return {"paused":True}
+  broker.paused=True;store.log("control",{"paused":True})
+ persist_broker_state()
+ return {"paused":True}
 
 @app.post("/api/resume")
 def resume():
  with broker_lock:
   if broker.lock_reason:raise HTTPException(409,f"Risk lock cannot be bypassed: {broker.lock_reason}")
-  broker.paused=False;store.log("control",{"paused":False});persist_broker_state();return {"paused":False}
+  broker.paused=False;store.log("control",{"paused":False})
+ persist_broker_state()
+ return {"paused":False}
 
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str,price:float):
