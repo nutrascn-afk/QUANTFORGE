@@ -108,7 +108,7 @@ The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns 
 ## Portfolio risk and strategy research completion layer
 
 The Quant Research Lab now includes a portfolio-level historical risk report:
-- Gross and net notional exposure as a percentage of equity.
+- Gross and net notional exposure as a percentage of equity. The automatic risk throttle also halves risk after three consecutive closed losses and blocks new entries after five; existing stop/target management and broker hard limits remain in force.
 - Symbol concentration (HHI), market-level exposure, and pairwise return correlations.
 - One-bar historical 95% VaR and Expected Shortfall require at least 60 aligned return observations for every open position; 99% estimates require at least 250 aligned observations. The dashboard labels the horizon and reports bar intervals.
 - Deterministic parallel-shock stress scenarios include ±5%, ±10% and ±20% shocks; Monte Carlo ruin sensitivity remains a separate diagnostic.
