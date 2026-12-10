@@ -136,6 +136,10 @@ class AdviceRequest(BaseModel):
  signal:dict
  context:str=""
 
+class DecisionSupportRequest(BaseModel):
+ signals:list[dict]
+ context:str=""
+
 @app.get("/",response_class=HTMLResponse)
 def home():
  p=static_dir/"index.html"
