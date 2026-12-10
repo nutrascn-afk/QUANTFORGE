@@ -29,6 +29,7 @@ from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .strategy_lab import strategy_lab_report
 from .execution_sim import simulate_execution
+from .macro import fetch_macro_context
 
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
@@ -42,6 +43,7 @@ latest_research_frames={}
 agent_last_runs={}
 last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
+macro_context_cache={"status":"pending","indicators":[],"errors":[],"warning":"Waiting for first FRED refresh."}
 
 def completed_bar_as_of(frame):
     if frame is None or len(frame)==0:
@@ -97,6 +99,18 @@ def last_ai_experiment_cycle():
             except (KeyError,ValueError,TypeError):
                 return {"ts":event.get("ts"),"status":"unreadable"}
     return None
+
+async def macro_refresh_loop():
+    while True:
+        try:
+            result=await asyncio.to_thread(fetch_macro_context,True)
+            macro_context_cache.clear()
+            macro_context_cache.update(result)
+            store.log("macro_refresh",{"status":result.get("status"),"indicator_count":len(result.get("indicators",[])),"errors":result.get("errors",[])})
+        except Exception as exc:
+            macro_context_cache.update({"status":"unavailable","errors":[{"error":type(exc).__name__}]})
+            store.log("macro_refresh_error",{"error":str(exc)})
+        await asyncio.sleep(6*3600)
 
 async def daily_ai_review_loop():
     while True:
@@ -234,7 +248,7 @@ async def lifespan(app):
             last_auto_scan_cycle={"ts":event.get("ts"),**payload}
         except (TypeError,ValueError):
             last_auto_scan_cycle=None
-    tasks=[]
+    tasks=[asyncio.create_task(macro_refresh_loop())]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
     if settings.ai_daily_review_enabled and settings.gemini_api_keys:
         tasks.append(asyncio.create_task(daily_ai_review_loop()))
@@ -336,6 +350,10 @@ class RobustnessRequest(BaseModel):
     limit:int=Field(1000,ge=240,le=2000)
     folds:int=Field(4,ge=2,le=8)
 
+@app.get("/api/research/macro")
+def research_macro():
+    return dict(macro_context_cache)
+
 @app.get("/api/research/strategies")
 def research_strategies():
     markets={symbol:item.get("market","unknown") for symbol,item in latest_research.items()}
@@ -391,6 +409,8 @@ def operations_status():
                 for item in list(latest_research.values())[-60:] ]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
         "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
+        "macro":{"status":macro_context_cache.get("status"),"fetched_at":macro_context_cache.get("fetched_at"),
+                 "indicator_count":len(macro_context_cache.get("indicators",[]))},
         "recent_errors":errors[:20],
         "limits":{"risk_per_trade":settings.risk_per_trade,"max_exposure":settings.max_exposure,
                   "max_daily_loss":settings.max_daily_loss,"max_drawdown":settings.max_drawdown}}
@@ -634,7 +654,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=position,
        open_positions=open_positions_snapshot,trade_history=trade_history_snapshot,timeframe=timeframe,
        fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps,
-       order_book=order_book)
+       order_book=order_book,macro_context=dict(macro_context_cache))
    for stage in analysis.get("pipeline",[]):
     if stage["agent"]=="order_flow" and stage.get("status")!="complete":
      previous=agent_last_runs.get("order_flow")
