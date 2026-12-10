@@ -130,6 +130,42 @@ def public_config():
 def state():
  with broker_lock:return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
 
+@app.get("/api/portfolio/valuation")
+def portfolio_valuation():
+    with broker_lock:
+        positions=list(broker.positions.values())
+        fallback_marks=dict(broker.marks)
+        cash=broker.cash
+        initial_balance=broker.initial_balance
+        transaction_cost=broker.cost
+        fee_rate=broker.fee
+    marks={}
+    enriched=[]
+    for position in positions:
+        price=fallback_marks.get(position.symbol,position.entry)
+        fresh=False
+        try:
+            frame=market_data.candles(position.symbol,settings.scan_market,"1m",60)
+            if not frame.empty:
+                price=float(frame.close.iloc[-1])
+                fresh=True
+        except Exception:
+            pass
+        marks[position.symbol]=price
+        direction=1 if position.side=="long" else -1
+        gross=(price-position.entry)*position.quantity*direction
+        exit_price=price*(1-transaction_cost if position.side=="long" else 1+transaction_cost)
+        exit_fee=abs(exit_price*position.quantity)*fee_rate
+        net=gross-position.entry_fee-exit_fee
+        enriched.append({"symbol":position.symbol,"side":position.side,"quantity":position.quantity,
+            "entry":position.entry,"mark_price":price,"unrealized_pnl":net,"price_fresh":fresh})
+    equity=cash+sum(p.margin+(marks.get(p.symbol,p.entry)-p.entry)*p.quantity*(1 if p.side=="long" else -1) for p in positions)
+    total_pnl=equity-initial_balance
+    return {"cash":round(cash,2),"equity":round(equity,2),"initial_balance":initial_balance,
+        "total_pnl":round(total_pnl,2),"total_return_pct":round(total_pnl/max(initial_balance,1)*100,4),
+        "unrealized_pnl":round(sum(p["unrealized_pnl"] for p in enriched),2),
+        "open_positions":enriched,"updated_at":datetime.now(timezone.utc).isoformat()}
+
 @app.get("/api/autorun")
 def autorun_status():return {"enabled":settings.bot_autorun,"interval_seconds":settings.scan_interval_seconds,"symbols":settings.scan_symbols,"market":settings.scan_market,"timeframe":settings.scan_timeframe}
 
