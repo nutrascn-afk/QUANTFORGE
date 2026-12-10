@@ -42,6 +42,17 @@ agent_last_runs={}
 last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
 
+def completed_bar_as_of(frame):
+    if frame is None or len(frame)==0:
+        return datetime.now(timezone.utc)
+    if len(frame)<2:
+        value=frame.index[-1]
+        return value.to_pydatetime() if hasattr(value,"to_pydatetime") else value
+    previous,current=frame.index[-2],frame.index[-1]
+    value=previous+(current-previous)
+    return value.to_pydatetime() if hasattr(value,"to_pydatetime") else value
+last_auto_scan_alert_fingerprint=None
+
 def persist_broker_state():
     if not cloud_store.enabled: return False
     try:
@@ -542,9 +553,9 @@ async def ai_review_now():
 def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int=300):
  try:
   frame=market_data.candles(symbol,market,timeframe,limit)
-  last_ts=frame.index[-1]
+  last_ts=completed_bar_as_of(frame)
   if getattr(last_ts,"tzinfo",None) is None:last_ts=last_ts.replace(tzinfo=timezone.utc)
-  age=max(0.0,(datetime.now(timezone.utc)-last_ts.to_pydatetime()).total_seconds())
+  age=max(0.0,(datetime.now(timezone.utc)-last_ts).total_seconds())
   return {"symbol":symbol,"market":market,"timeframe":timeframe,
    "data_as_of":last_ts.isoformat(),"data_age_seconds":round(age,1),"candle_count":len(frame),
    "candles":[{"time":str(i),"open":float(r.open),"high":float(r.high),"low":float(r.low),"close":float(r.close),"volume":float(r.volume)}
@@ -591,7 +602,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
         "ts":datetime.now(timezone.utc).isoformat()}
    latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
        "ts":datetime.now(timezone.utc).isoformat(),
-       "data_as_of":frame.index[-2].isoformat() if len(frame)>1 else frame.index[-1].isoformat(),
+       "data_as_of":completed_bar_as_of(frame).isoformat(),
+       "data_age_seconds":round(max(0.0,(datetime.now(timezone.utc)-completed_bar_as_of(frame)).total_seconds()),1),
        "selected_signal":analysis.get("selected_signal"),
        "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
        "gate":analysis.get("specialist_gate",{})}
