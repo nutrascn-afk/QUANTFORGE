@@ -397,7 +397,7 @@ def portfolio_stress_test(positions, marks=None, shocks=(-.20,-.10,-.05,.05,.10,
         side=p.side if hasattr(p,"side") else p.get("side")
         direction=1 if side=="long" else -1
         mark=_num(marks.get(symbol,entry),entry)
-        entry_fee=_num(p.entry_fee if hasattr(p,"entry_fee") else p.get("entry_fee",0))
+        entry_fee=_num(getattr(p,"entry_fee",p.get("entry_fee",0) if isinstance(p,dict) else 0))
         gross_exposure+=abs(mark*quantity)
         normalized.append((symbol,entry,quantity,direction,mark,entry_fee))
     for shock in shocks:
