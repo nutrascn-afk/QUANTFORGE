@@ -1,17 +1,37 @@
+import os
 import pandas as pd
 
 class MarketData:
-    """Read-only public market data. Provider errors are surfaced, never fabricated."""
+    """Read-only public market data with a secondary provider for USD crypto pairs."""
     def candles(self,symbol,market="crypto",timeframe="1h",limit=300):
         if not 60<=limit<=2000:raise ValueError("limit must be between 60 and 2000.")
         if market=="crypto":
-            import ccxt
-            ex=ccxt.binance({"enableRateLimit":True,"timeout":15000})
-            rows=ex.fetch_ohlcv(symbol,timeframe=timeframe,limit=limit)
-            if not rows:raise ValueError("Crypto provider returned no candles.")
-            df=pd.DataFrame(rows,columns=["timestamp","open","high","low","close","volume"])
-            df["timestamp"]=pd.to_datetime(df.timestamp,unit="ms",utc=True)
-            return df.set_index("timestamp")
+            exchange_id=os.getenv("CRYPTO_EXCHANGE","kraken").lower()
+            try:
+                import ccxt
+                exchange_type=getattr(ccxt,exchange_id,None)
+                if exchange_type is None:raise ValueError(f"Unsupported CCXT exchange: {exchange_id}")
+                ex=exchange_type({"enableRateLimit":True,"timeout":15000})
+                rows=ex.fetch_ohlcv(symbol,timeframe=timeframe,limit=limit)
+                if rows:
+                    df=pd.DataFrame(rows,columns=["timestamp","open","high","low","close","volume"])
+                    df["timestamp"]=pd.to_datetime(df.timestamp,unit="ms",utc=True)
+                    return df.set_index("timestamp")
+                raise ValueError("Crypto exchange returned no candles.")
+            except Exception as primary_error:
+                # Yahoo Finance is a secondary read-only source for USD-quoted crypto pairs only.
+                if not symbol.endswith("/USD"):
+                    raise RuntimeError(f"{exchange_id} market data unavailable: {primary_error}") from primary_error
+                try:
+                    import yfinance as yf
+                    base=symbol.split("/")[0]
+                    df=yf.Ticker(f"{base}-USD").history(period="60d",interval="60m",auto_adjust=False)
+                    if df.empty:raise ValueError("Secondary Yahoo Finance feed returned no candles.")
+                    df=df.rename(columns={c:str(c).lower().replace(" ","_") for c in df.columns})
+                    df.index=pd.to_datetime(df.index,utc=True)
+                    return df[["open","high","low","close","volume"]].tail(limit)
+                except Exception as fallback_error:
+                    raise RuntimeError(f"Both {exchange_id} and Yahoo Finance failed: {primary_error}; {fallback_error}") from fallback_error
         if market in {"stock","forex","commodity","index","etf"}:
             import yfinance as yf
             interval="60m" if timeframe=="1h" else timeframe
