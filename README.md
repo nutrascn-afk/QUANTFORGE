@@ -56,7 +56,9 @@ Para activarlo:
 3. Opcionalmente configura `GEMINI_MODEL` (por defecto `gemini-3.1-flash-lite`) y `AI_DAILY_REVIEW_ENABLED=true`.
 4. Guarda los cambios y espera al redeploy. En el dashboard aparecerá el panel **QUANTFORGE AI**.
 
-El ciclo de experimentos también puede iniciarse manualmente desde el panel **Generate and test experiments**. Requiere al menos 10 operaciones cerradas; la validación robusta exige 30 o más operaciones fuera de muestra por símbolo para que un candidato pueda pasar a revisión humana.\n\nEl nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueba el panel de Google AI Studio. En el nivel gratuito, Google indica que el contenido enviado puede utilizarse para mejorar sus productos. El resumen enviado contiene estadísticas y operaciones simuladas, no credenciales, pero revisa esta condición antes de activarlo. La IA puede equivocarse y sus propuestas son hipótesis: deben validarse con backtesting fuera de muestra y paper trading. Nunca se aplican automáticamente.
+El ciclo de experimentos también puede iniciarse manualmente desde el panel **Generate and test experiments**. Requiere al menos 10 operaciones cerradas; la validación robusta exige 30 o más operaciones fuera de muestra por símbolo para que un candidato pueda pasar a revisión humana.
+
+El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueba el panel de Google AI Studio. En el nivel gratuito, Google indica que el contenido enviado puede utilizarse para mejorar sus productos. El resumen enviado contiene estadísticas y operaciones simuladas, no credenciales, pero revisa esta condición antes de activarlo. La IA puede equivocarse y sus propuestas son hipótesis: deben validarse con backtesting fuera de muestra y paper trading. Nunca se aplican automáticamente.
 
 Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
 
