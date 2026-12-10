@@ -21,7 +21,7 @@ async def advise(signal:dict,context:str=""):
 async def daily_review(summary:dict,model:str="gemini-3.1-flash-lite",api_keys=()):
     """One bounded Gemini call with read-only trade statistics; returns recommendations, never code."""
     if not api_keys:
-        raise ValueError("No Gemini API key is configured.")
+        raise ValueError("Set GEMINI_API_KEY or GEMINI_API_KEY_2 in the environment.")
     prompt = (
         "You are a cautious quantitative trading research analyst. Analyze ONLY the supplied "
         "historical PAPER-trading outcomes. Respond in Spanish with sections: Resumen, "
