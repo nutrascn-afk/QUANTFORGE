@@ -39,6 +39,7 @@ broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bp
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 broker_lock=RLock()
 scan_lock=Lock()
+research_lock=RLock()
 latest_research={}
 latest_research_frames={}
 agent_last_runs={}
@@ -538,8 +539,10 @@ AGENT_ROSTER=[
 @app.get("/api/agents")
 def agent_status():
     agents=[]
+    with research_lock:
+        last_runs=dict(agent_last_runs)
     for agent_id,name,mode in AGENT_ROSTER:
-        last=agent_last_runs.get(agent_id)
+        last=last_runs.get(agent_id)
         if agent_id=="ai_decision_support":
             status="configured" if settings.gemini_api_keys else "not_configured"
         elif not last:
