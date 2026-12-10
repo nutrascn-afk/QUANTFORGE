@@ -12,6 +12,7 @@ class Signal:
     strategy:str
     reason:str
     market:str="crypto"
+    risk_multiplier:float=1.0
 
 def generate_signal(frame,symbol,fast=20,slow=50):
     data=validate_ohlcv(frame)
