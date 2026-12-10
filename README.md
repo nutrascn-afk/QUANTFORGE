@@ -64,7 +64,7 @@ El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueb
 Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
 
 ## API principal
-- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/ai/keys`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
+- `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/ai/keys`, `/api/ai/committee`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
 - `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`
 
 ## Pruebas
@@ -79,7 +79,7 @@ No es HFT ni software financiero de producción; no garantiza datos en tiempo re
 
 ## Specialist agent architecture
 
-QUANTFORGE includes three core stages, sixteen deterministic specialists and one on-demand Gemini reviewer (20 roles in the roster).
+QUANTFORGE includes three core stages, seventeen deterministic specialists and one on-demand Gemini reviewer (21 roles in the roster).
 
 - **Market Regime:** classifies recent price action as bullish, bearish, or sideways using EMA structure and ATR-normalized slope.
 - **Anomaly Detection:** flags unusually large candle returns or volume versus a rolling baseline.
@@ -91,7 +91,7 @@ QUANTFORGE includes three core stages, sixteen deterministic specialists and one
 
 - **Liquidity Proxy:** uses OHLCV dollar-volume proxies only; it is not order-book depth.
 - **Volatility Forecast:** EWMA and realized-volatility estimates, labelled as historical estimates rather than guaranteed forecasts.
-- **Order Flow:** explicitly unavailable until a genuine order-book/tick feed is integrated.
+- **Order Flow:** reads public CCXT order-book snapshots for supported crypto pairs; explicitly unavailable for other markets or when the provider has no two-sided book.
 - **Macro Economics:** RSS event-risk triage only; no licensed macro calendar is connected.
 - **Multi-Timeframe:** derives higher timeframes from the same OHLCV feed and reports insufficient history where applicable.
 - **Pattern Recognition:** descriptive candle-pattern candidates, never standalone orders.
@@ -99,7 +99,8 @@ QUANTFORGE includes three core stages, sixteen deterministic specialists and one
 - **Execution Quality:** estimated fees, spread and slippage from configuration, not actual fills.
 - **Trade Review:** closed paper-trade expectancy, win rate, profit factor and loss streaks.
 - **Black Swan Risk:** heuristic combination of price anomalies and risk headlines; not a rare-event prediction.
+- **Predictive Model:** regularized logistic classifier with chronological holdout metrics and uncalibrated up/down odds. It is advisory only and does not change order decisions.
 - **Risk Throttle:** an internal control inside Risk Review halves or reduces configured risk during volatility expansion and blocks entries on severe anomaly/event flags. It never increases the configured base risk.
 
 A regime-aware Strategy Router prioritizes trend/breakout strategies in directional regimes and mean-reversion in sideways regimes. The research API exposes empirical conditional return frequencies, walk-forward folds and bootstrap Monte Carlo sensitivity analysis. These are historical statistics, not calibrated predictions. GET /api/research summarizes current cached research; POST /api/research/robustness runs a historical robustness report. Strategy experiments now evaluate up to five instruments in each of the six markets when data is available. The Quant Research Lab in the dashboard displays indicative allocations and Monte Carlo results.
-The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist findings; agent telemetry reports last execution and degraded/unavailable data instead of treating every module as successfully executed. Gemini review is available through `POST /api/ai/decision-support` and the dashboard button after a scan. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
+The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist findings; agent telemetry reports last execution and degraded/unavailable data instead of treating every module as successfully executed. Gemini review is available through `POST /api/ai/decision-support`. An optional three-perspective Gemini committee is available through `POST /api/ai/committee`; all three perspectives use the same configured model, are on-demand, and require human review. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
