@@ -613,11 +613,10 @@ def resume():
 
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str,price:float):
- with broker_lock:
-  result=broker.close(symbol,price)
-  if result.get("closed"):
-   store.log("trade",result)
-   persist_broker_state()
-   try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
-   except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
-  return result
+ with broker_lock: result=broker.close(symbol,price)
+ if result.get("closed"):
+  store.log("trade",result)
+  persist_broker_state()
+  try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
+  except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
+ return result
