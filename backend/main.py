@@ -307,7 +307,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
-   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol))
+   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions)
    # Existing hard stop and target remain authoritative; specialist exit suggestions are advisory.
    if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    else:closed=None
@@ -315,9 +315,14 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":closed}
    if selected:
     store.log("signal",item)
-    if not broker.paused and not broker.lock_reason:
+    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
+    if not gate.get("allowed",True):
+     item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
+    elif not broker.paused and not broker.lock_reason:
      item["paper_execution"]=broker.open(Signal(**selected))
-     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
+    else:
+     item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
+    store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
      if item["paper_execution"].get("opened"):
       try:notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
       except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
