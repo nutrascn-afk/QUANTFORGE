@@ -1,6 +1,7 @@
+import os
 import feedparser
 
-DEFAULT_FEEDS=["https://feeds.finance.yahoo.com/rss/2.0/headline?s=BTC-USD&region=US&lang=en-US"]
+DEFAULT_FEEDS=[u.strip() for u in os.getenv("NEWS_FEEDS","https://feeds.finance.yahoo.com/rss/2.0/headline?s=BTC-USD&region=US&lang=en-US").split(",") if u.strip()]
 
 def headlines(feeds=None,limit=20):
     items=[];errors=[]
