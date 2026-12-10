@@ -29,6 +29,7 @@ from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .strategy_lab import strategy_lab_report
 from .execution_sim import simulate_execution
+from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
 
@@ -297,6 +298,9 @@ class ExecutionSimulationRequest(BaseModel):
  order_type:str="market"
  limit_price:float|None=Field(default=None,gt=0)
 
+class ExecutionReplayRequest(ExecutionSimulationRequest):
+ history_bars:int=Field(default=500,ge=60,le=2000)
+
 @app.get("/",response_class=HTMLResponse)
 def home():
  p=static_dir/"index.html"
@@ -399,6 +403,23 @@ def execution_simulation(req:ExecutionSimulationRequest):
     except Exception as exc:
         store.log("execution_simulation_error",{"symbol":req.symbol,"market":req.market,"error":str(exc)})
         raise HTTPException(502,f"Execution simulation unavailable: {exc}")
+
+@app.post("/api/research/execution-replay")
+def execution_replay(req:ExecutionReplayRequest):
+    if req.market not in {"crypto","forex","stock","etf","commodity","index"}:
+        raise HTTPException(400,"Unsupported market category.")
+    try:
+        frame=market_data.candles(req.symbol,req.market,req.timeframe,req.history_bars)
+        result=replay_execution(frame,req.side,req.quantity,req.order_type,req.limit_price,
+            settings.spread_bps,settings.slippage_bps,settings.fee_rate)
+        result.update({"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe})
+        store.log("execution_replay",result)
+        return result
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    except Exception as exc:
+        store.log("execution_replay_error",{"symbol":req.symbol,"market":req.market,"error":str(exc)})
+        raise HTTPException(502,f"Historical execution replay unavailable: {exc}")
 
 @app.get("/api/operations")
 def operations_status():

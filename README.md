@@ -137,3 +137,10 @@ The predictive logistic model now uses chronological train/calibration/test part
 The 95%/99% VaR and Expected Shortfall outputs are historical estimates, not guarantees. They cannot capture future gaps, market closures, provider outages, liquidation cascades, or unknown events. Public market data may be delayed or unavailable. Render Free can sleep/restart and does not guarantee continuous 24/7 execution; the scan loop starts only while the service process is running.
 
 All automatic execution remains paper-only. No broker adapter, real-money order route, or live-trading switch is included. New strategy candidates are not auto-enabled based on a backtest alone.
+
+### Advanced strategy research and historical execution replay
+
+- The Quant Research Lab now evaluates cost-adjusted mean-reversion (rolling z-score + RSI) and Donchian breakout/volume candidates, ranks cross-asset momentum, and runs an Engle-Granger cointegration diagnostic for selected same-market pairs.
+- The Engle-Granger p-value is a sample diagnostic, not proof of persistent cointegration. The pairs engine remains research-only and does not model borrow, funding, or synchronized leg execution.
+- The Paper Execution Simulator includes a historical replay endpoint. It walks completed OHLCV bars, caps estimated participation using prior-bar volume, and records estimated fills, fees, and average price. It never submits, queues, or creates broker orders.
+- Strategy research reports net-of-estimated-costs return, maximum drawdown, bar Sharpe (not annualized), profit factor where defined, exposure and trade-entry counts. None of these candidates are enabled for automatic paper entries.
