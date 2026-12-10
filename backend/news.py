@@ -1,6 +1,7 @@
 import os
 import re
 import html
+import math
 from urllib.parse import urlparse
 
 import feedparser
@@ -16,12 +17,14 @@ def _clean_title(value):
 def headlines(feeds=None,limit=20):
     limit=max(1,min(int(limit),100))
     items=[];errors=[];seen=set();duplicates_removed=0;low_quality_removed=0
-    for url in (feeds or DEFAULT_FEEDS):
+    feed_list=list(feeds or DEFAULT_FEEDS)
+    per_feed_limit=max(1,math.ceil(limit/max(len(feed_list),1)))
+    for url in feed_list:
         try:
             parsed=feedparser.parse(url)
             if getattr(parsed,"bozo",False) and getattr(parsed,"bozo_exception",None):
                 errors.append(f"{urlparse(url).netloc}: {type(parsed.bozo_exception).__name__}")
-            for entry in parsed.entries[:limit]:
+            for entry in parsed.entries[:per_feed_limit]:
                 title=_clean_title(entry.get("title",""))
                 normalized=re.sub(r"[^a-z0-9]+"," ",title.casefold()).strip()
                 link=str(entry.get("link","")).strip()
