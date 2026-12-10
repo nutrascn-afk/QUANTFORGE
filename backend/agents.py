@@ -3,6 +3,7 @@ from .gemini_client import generate_content
 from .strategies import generate_all_signals, route_signals
 from .specialists import (market_regime, anomaly_detection, correlation_analysis,
     news_analysis, sentiment_analysis, position_supervisor)
+from .portfolio_budget import dynamic_risk_budget
 from .quant_research import (volatility_forecast, liquidity_proxy, pattern_recognition,
     execution_quality, black_swan_risk, portfolio_allocation, trade_review,
     derive_timeframe_frames, multi_timeframe_analysis, historical_scenario_analysis,
@@ -58,7 +59,9 @@ class AgentPipeline:
             patterns=pattern_recognition(frame)
             stages.append({"agent":"pattern_recognition","status":patterns["status"],"detail":", ".join(patterns.get("patterns",[])) or "No named pattern detected","result":patterns})
             allocation=portfolio_allocation(market_frames or {symbol:frame})
-            stages.append({"agent":"portfolio_allocation","status":allocation["status"],"detail":allocation.get("method",""),"result":allocation})
+            budget=dynamic_risk_budget(market_frames or {symbol:frame},symbol,open_positions)
+            allocation_result={**allocation,"risk_budget":budget}
+            stages.append({"agent":"portfolio_allocation","status":budget["status"],"detail":budget.get("method",budget.get("reason","")),"result":allocation_result})
             execution=execution_quality(fee_rate,spread_bps,slippage_bps)
             stages.append({"agent":"execution_quality","status":execution["status"],"detail":f"Estimated round-trip cost {execution['estimated_round_trip_cost_bps']} bps","result":execution})
             review=trade_review((trade_history or [])[-100:])
@@ -72,6 +75,7 @@ class AgentPipeline:
             if anomaly.get("anomaly"):gate_reasons.append("Abnormal return/volume detected; new entries blocked.")
             if black_swan.get("level")=="elevated":gate_reasons.append("Combined price anomaly and event-risk headline; new entries blocked.")
             if risk.get("risk_multiplier",0)<=0:gate_reasons.append(risk["reason"])
+            if budget.get("risk_scale",0)<=0:gate_reasons.append(budget.get("reason","Portfolio risk budget unavailable; new entries blocked."))
             held=set((open_positions or {}).keys())-{symbol}
             for pair in correlations.get("high_correlation_pairs",[]):
                 other=pair["b"] if pair["a"]==symbol else pair["a"] if pair["b"]==symbol else None
@@ -79,7 +83,7 @@ class AgentPipeline:
             return {"symbol":symbol,"signals":[s.__dict__ for s in signals],
                 "routed_signals":[s.__dict__ for s in routed],
                 "selected_signal":selected.__dict__ if selected else None,"pipeline":stages,
-                "risk_multiplier":risk.get("risk_multiplier",1.0),
+                "risk_multiplier":round(max(0.0,min(1.0,risk.get("risk_multiplier",1.0)*budget.get("risk_scale",0.0))),4),
                 "specialist_gate":{"allowed":not gate_reasons,"reasons":gate_reasons,
                     "detail":"Specialist safety gate passed." if not gate_reasons else "Specialist safety gate blocked this entry."},
                 "specialists":{"market_regime":regime,"anomaly_detection":anomaly,
@@ -87,7 +91,7 @@ class AgentPipeline:
                     "position_supervisor":supervision,"liquidity":liquidity,"volatility_forecast":volatility,
                     "order_flow":order_flow,"macro_economics":macro,"multi_timeframe":multi,
                     "historical_scenarios":scenarios,"pattern_recognition":patterns,
-                    "portfolio_allocation":allocation,"execution_quality":execution,
+                    "portfolio_allocation":allocation_result,"execution_quality":execution,
                     "trade_review":review,"black_swan":black_swan,"risk_throttle":risk}}
         except Exception as exc:
             stages.append({"agent":"strategy_ensemble","status":"error","detail":str(exc)})
