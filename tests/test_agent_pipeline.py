@@ -1,0 +1,14 @@
+from backend.agents import AgentPipeline
+
+def test_pipeline_reports_all_specialists():
+    import numpy as np
+    import pandas as pd
+    idx=pd.date_range("2025-01-01",periods=120,freq="h",tz="UTC")
+    close=pd.Series(np.linspace(100,130,120),index=idx)
+    frame=pd.DataFrame({"open":close,"high":close+1,"low":close-1,"close":close,"volume":1000},index=idx)
+    result=AgentPipeline().run(frame,"BTC/USD",market_frames={"BTC/USD":frame},news_items=[])
+    names={stage["agent"] for stage in result["pipeline"]}
+    assert {"market_validation","strategy_ensemble","risk_review","market_regime",
+            "anomaly_detection","correlation_analysis","news_analysis",
+            "sentiment_analysis","position_supervisor"} <= names
+    assert result["specialists"]["position_supervisor"]["automatic_close"] is False
