@@ -15,7 +15,7 @@ from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
-from .agents import AgentPipeline,gemini_decision_support
+from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
 from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
@@ -342,6 +342,7 @@ AGENT_ROSTER=[
  ("order_flow","Order Flow","requires_order_book_data"),
  ("macro_economics","Macro Economics","rss_event_triage"),
  ("multi_timeframe","Multi-Timeframe","derived_from_ohlcv"),
+ ("predictive_model","Predictive Model","uncalibrated_logistic_regression"),
  ("pattern_recognition","Pattern Recognition","automatic"),
  ("portfolio_allocation","Portfolio Allocation","indicative_only"),
  ("execution_quality","Execution Quality","estimated_costs"),
@@ -357,8 +358,6 @@ def agent_status():
         last=agent_last_runs.get(agent_id)
         if agent_id=="ai_decision_support":
             status="configured" if settings.gemini_api_keys else "not_configured"
-        elif agent_id=="order_flow":
-            status="unavailable"
         elif not last:
             status="idle"
         else:
@@ -368,6 +367,20 @@ def agent_status():
     return {"total":len(agents),"agents":agents,
         "configured_gemini_keys":len(settings.gemini_api_keys),
         "safety":"paper-only; unavailable data is reported explicitly; broker risk controls remain authoritative"}
+
+@app.post("/api/ai/committee")
+async def ai_committee(req:DecisionSupportRequest):
+    if not settings.gemini_api_keys:
+        raise HTTPException(503,"Configure Gemini API keys to enable the review committee.")
+    if not req.signals:
+        raise HTTPException(400,"At least one candidate signal is required.")
+    try:
+        result=await gemini_committee_review(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
+        store.log("ai_committee_review",result)
+        return result
+    except Exception as exc:
+        store.log("ai_committee_review_error",{"error":str(exc)})
+        raise HTTPException(502,"Gemini committee review failed. Check service logs and API quota.")
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
@@ -455,10 +468,18 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
    position=broker.positions.get(symbol)
+   order_book=None
+   if market=="crypto":
+    try:order_book=market_data.order_book(symbol,market,20)
+    except Exception:order_book=None
    analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=position,
        open_positions=broker.positions,trade_history=broker.trades,timeframe=timeframe,
-       fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps)
+       fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps,
+       order_book=order_book)
    for stage in analysis.get("pipeline",[]):
+    if stage["agent"]=="order_flow" and stage.get("status")!="complete":
+     previous=agent_last_runs.get("order_flow")
+     if previous and previous.get("status")=="complete":continue
     agent_last_runs[stage["agent"]]={"status":stage.get("status"),"detail":stage.get("detail"),
         "ts":datetime.now(timezone.utc).isoformat()}
    latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
@@ -504,7 +525,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  persist_broker_state()
- return {"results":results,"state":broker.state(),"agent_count":20}
+ return {"results":results,"state":broker.state(),"agent_count":21}
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):

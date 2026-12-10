@@ -231,3 +231,85 @@ def walk_forward_validation(frame, params, initial_balance=10000.0, fee_rate=.00
     return {"status":"complete","folds":results,"average_return_pct":round(sum(returns)/len(returns),3),
             "positive_folds":sum(x>0 for x in returns),"fold_count":len(results),
             "warning":"Fixed-parameter sequential evaluation; it does not optimize parameters and each fold resets simulated capital."}
+
+
+def order_flow_analysis(order_book, depth_levels=10):
+    """Analyze a public order-book snapshot when a provider actually supplies one."""
+    if not isinstance(order_book,dict):
+        return {"status":"unavailable","detail":"No order-book snapshot is available for this market/provider."}
+    bids=order_book.get("bids") or [];asks=order_book.get("asks") or []
+    if not bids or not asks:
+        return {"status":"unavailable","detail":"Order book has no two-sided depth."}
+    try:
+        best_bid=max(float(row[0]) for row in bids if len(row)>=2)
+        best_ask=min(float(row[0]) for row in asks if len(row)>=2)
+        if best_bid<=0 or best_ask<=best_bid:
+            raise ValueError("Invalid bid/ask book.")
+        bid_depth=sum(float(row[0])*float(row[1]) for row in bids[:depth_levels] if len(row)>=2 and float(row[1])>0)
+        ask_depth=sum(float(row[0])*float(row[1]) for row in asks[:depth_levels] if len(row)>=2 and float(row[1])>0)
+        total=bid_depth+ask_depth
+        mid=(best_bid+best_ask)/2
+        imbalance=(bid_depth-ask_depth)/total if total>0 else 0.0
+        return {"status":"complete","best_bid":best_bid,"best_ask":best_ask,"mid_price":round(mid,8),
+                "spread_bps":round((best_ask-best_bid)/mid*10000,3),
+                "bid_depth_quote":round(bid_depth,2),"ask_depth_quote":round(ask_depth,2),
+                "depth_imbalance":round(imbalance,4),"levels_per_side":depth_levels,
+                "note":"Read-only public order-book snapshot; depth can change immediately and is not an execution guarantee."}
+    except (TypeError,ValueError,IndexError):
+        return {"status":"invalid_data","detail":"Provider returned an invalid order-book snapshot."}
+
+
+def predictive_direction_model(frame, horizon=5):
+    """Small regularized logistic model with chronological holdout and uncalibrated odds."""
+    import numpy as np
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    if data is None or len(data)<180:
+        return {"status":"insufficient_data","horizon_bars":horizon,"sample_size":0}
+    close=pd.to_numeric(data["close"],errors="coerce")
+    high=pd.to_numeric(data["high"],errors="coerce")
+    low=pd.to_numeric(data["low"],errors="coerce")
+    volume=pd.to_numeric(data["volume"],errors="coerce").fillna(0)
+    returns=close.pct_change()
+    ema20=close.ewm(span=20,adjust=False).mean()
+    ema50=close.ewm(span=50,adjust=False).mean()
+    features=pd.DataFrame({
+        "return_1":returns,
+        "return_5":close.pct_change(5),
+        "return_20":close.pct_change(20),
+        "volatility_20":returns.rolling(20).std(),
+        "ema_gap":(ema20-ema50)/close.replace(0,np.nan),
+        "range_pct":(high-low)/close.replace(0,np.nan),
+        "volume_change":volume/(volume.rolling(20).median().replace(0,np.nan))-1,
+    },index=data.index)
+    forward=close.shift(-int(horizon))/close-1
+    target=(forward>0).astype(float).where(forward.notna())
+    samples=features.join(target.rename("target")).replace([np.inf,-np.inf],np.nan).dropna()
+    current=features.replace([np.inf,-np.inf],np.nan).dropna()
+    if len(samples)<120 or current.empty:
+        return {"status":"insufficient_sample","horizon_bars":horizon,"sample_size":len(samples)}
+    x=samples[features.columns].to_numpy(dtype=float);y=samples["target"].to_numpy(dtype=float)
+    split=max(80,min(len(x)-20,int(len(x)*.7)))
+    def fit(x_train,y_train):
+        mean=x_train.mean(axis=0);scale=x_train.std(axis=0);scale=np.where(scale<1e-9,1.0,scale)
+        z=(x_train-mean)/scale;weights=np.zeros(z.shape[1]);bias=0.0
+        for _ in range(600):
+            p=1/(1+np.exp(-np.clip(z@weights+bias,-30,30)))
+            error=p-y_train
+            weights-=.08*((z.T@error)/len(z)+.02*weights)
+            bias-=.08*float(error.mean())
+        return mean,scale,weights,bias
+    mean,scale,weights,bias=fit(x[:split],y[:split])
+    test_x=(x[split:]-mean)/scale
+    test_p=1/(1+np.exp(-np.clip(test_x@weights+bias,-30,30)))
+    oos_accuracy=float(((test_p>=.5)==y[split:]).mean())
+    oos_brier=float(np.mean((test_p-y[split:])**2))
+    full_mean,full_scale,full_weights,full_bias=fit(x,y)
+    latest=(current.iloc[-1].to_numpy(dtype=float)-full_mean)/full_scale
+    probability=float(1/(1+np.exp(-np.clip(latest@full_weights+full_bias,-30,30))))
+    return {"status":"complete","model":"regularized_logistic_regression","horizon_bars":int(horizon),
+        "sample_size":int(len(samples)),"train_samples":int(split),"test_samples":int(len(x)-split),
+        "probability_up":round(probability,4),"probability_down":round(1-probability,4),
+        "model_direction":"up" if probability>=.55 else "down" if probability<=.45 else "uncertain",
+        "out_of_sample_accuracy":round(oos_accuracy,4),"out_of_sample_brier":round(oos_brier,4),
+        "calibration_status":"not_calibrated",
+        "warning":"Experimental historical classifier. Probabilities are uncalibrated, may drift, and are not trade instructions."}

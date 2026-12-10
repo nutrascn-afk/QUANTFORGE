@@ -44,3 +44,18 @@ class MarketData:
             if not set(required).issubset(df.columns):raise ValueError("Yahoo Finance response is missing OHLCV columns.")
             return df[required].tail(limit)
         raise ValueError("market must be crypto, stock, forex, commodity, index, or etf.")
+
+
+    def order_book(self,symbol,market="crypto",limit=20):
+        """Fetch a public read-only order-book snapshot; no account credentials are used."""
+        if market!="crypto":
+            raise ValueError("Order-book data is not available from the configured non-crypto provider.")
+        exchange_id=os.getenv("CRYPTO_EXCHANGE","kraken").lower()
+        import ccxt
+        exchange_type=getattr(ccxt,exchange_id,None)
+        if exchange_type is None:
+            raise ValueError(f"Unsupported CCXT exchange: {exchange_id}")
+        exchange=exchange_type({"enableRateLimit":True,"timeout":15000})
+        if not exchange.has.get("fetchOrderBook"):
+            raise ValueError(f"{exchange_id} does not expose public order-book data.")
+        return exchange.fetch_order_book(symbol,limit=max(5,min(int(limit),50)))
