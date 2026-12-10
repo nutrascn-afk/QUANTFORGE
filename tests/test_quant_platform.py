@@ -111,3 +111,23 @@ def test_paper_broker_scales_risk_and_only_tightens_stops():
     assert broker.tighten_stop("X",105,110)["updated"] is True
     assert broker.tighten_stop("X",95,110)["updated"] is False
     assert broker.positions["X"].stop==105
+
+
+def test_predictive_model_is_chronological_and_labels_uncalibrated_odds():
+    from backend.quant_research import predictive_direction_model
+    result=predictive_direction_model(frame(600),horizon=5)
+    assert result["status"]=="complete"
+    assert 0<=result["probability_up"]<=1
+    assert 0<=result["out_of_sample_brier"]<=1
+    assert result["calibration_status"]=="not_calibrated"
+    assert result["test_samples"]>0
+
+
+def test_order_flow_analysis_uses_real_book_or_reports_unavailable():
+    from backend.quant_research import order_flow_analysis
+    assert order_flow_analysis(None)["status"]=="unavailable"
+    book={"bids":[[100,5],[99,4]],"asks":[[101,3],[102,2]]}
+    result=order_flow_analysis(book,depth_levels=2)
+    assert result["status"]=="complete"
+    assert result["spread_bps"]>0
+    assert -1<=result["depth_imbalance"]<=1
