@@ -6,7 +6,7 @@ from .specialists import (market_regime,anomaly_detection,correlation_analysis,
 
 class AgentPipeline:
     """Three core stages plus six deterministic specialists; Gemini is on-demand."""
-    def run(self,frame,symbol,market_frames=None,news_items=None,position=None):
+    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
             signals=generate_all_signals(frame,symbol)
@@ -28,8 +28,20 @@ class AgentPipeline:
             else:
                 supervision={"status":"idle","action":"none","reason":"No open position for this symbol.","automatic_close":False}
             stages.append({"agent":"position_supervisor","status":supervision["status"],"detail":supervision["reason"],"result":supervision})
+            gate_reasons=[]
+            if anomaly.get("anomaly"):
+                gate_reasons.append("Abnormal return/volume detected; wait for the market feed/event to normalize.")
+            held=set((open_positions or {}).keys())-{symbol}
+            for pair in correlations.get("high_correlation_pairs",[]):
+                other=pair["b"] if pair["a"]==symbol else pair["a"] if pair["b"]==symbol else None
+                if other in held:
+                    gate_reasons.append(f"High correlation ({pair['correlation']}) with existing position {other}.")
+            gate={"allowed":not gate_reasons,"reasons":gate_reasons,
+                  "detail":"Specialist safety gate passed." if not gate_reasons else "Specialist safety gate blocked this entry."}
+            stages.append({"agent":"specialist_entry_gate","status":"complete","detail":gate["detail"],"result":gate})
             return {"symbol":symbol,"signals":[s.__dict__ for s in signals],
                     "selected_signal":selected.__dict__ if selected else None,"pipeline":stages,
+                    "specialist_gate":gate,
                     "specialists":{"market_regime":regime,"anomaly_detection":anomaly,
                     "correlation_analysis":correlations,"news_analysis":news,
                     "sentiment_analysis":sentiment,"position_supervisor":supervision}}
