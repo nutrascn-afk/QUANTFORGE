@@ -110,8 +110,8 @@ The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns 
 The Quant Research Lab now includes a portfolio-level historical risk report:
 - Gross and net notional exposure as a percentage of equity.
 - Symbol concentration (HHI), market-level exposure, and pairwise return correlations.
-- Historical 95%/99% VaR and Expected Shortfall when at least 60 aligned return observations exist for every open position.
-- Existing deterministic parallel-shock stress scenarios and Monte Carlo ruin sensitivity remain separate diagnostics.
+- One-bar historical 95%/99% VaR and Expected Shortfall when at least 60 aligned return observations exist for every open position; the dashboard labels the horizon and reports bar intervals.
+- Deterministic parallel-shock stress scenarios include ±5%, ±10% and ±20% shocks; Monte Carlo ruin sensitivity remains a separate diagnostic.
 
 The same lab includes research-only candidate analysis for 20-bar momentum, OLS pairs-reversion z-scores, and ATR-sized adaptive grid levels. These candidates are deliberately **not connected to automatic entries**. Pairs z-scores do not establish cointegration, and grid levels do not model inventory, queue position, funding, or fills.
 
