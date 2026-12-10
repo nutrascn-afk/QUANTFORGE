@@ -30,3 +30,15 @@ def test_memory_endpoint_is_available():
     response=request("GET","/api/memory")
     assert response.status_code==200
     assert "patterns" in response.json()
+
+def test_scan_accepts_market_and_symbol_query_parameters(monkeypatch):
+    import pandas as pd
+    import backend.main as main
+    index=pd.date_range("2025-01-01",periods=120,freq="h",tz="UTC")
+    close=pd.Series([100.0]*120,index=index)
+    frame=pd.DataFrame({"open":close,"high":close+1,"low":close-1,"close":close,"volume":1000},index=index)
+    monkeypatch.setattr(main.market_data,"candles",lambda symbol,market,timeframe,limit:frame)
+    response=request("POST","/api/scan?symbols=SPY&market=stock&timeframe=1h")
+    assert response.status_code==200
+    assert response.json()["results"][0]["symbol"]=="SPY"
+    assert response.json()["results"][0]["status"]=="ok"
