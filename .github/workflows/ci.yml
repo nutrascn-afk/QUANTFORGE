@@ -1,4 +1,4 @@
-name: QUANTFORGE CI
+name: QUANTFORGE CI - release verification
 on:
   push:
     branches: [main]
