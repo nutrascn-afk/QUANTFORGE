@@ -41,3 +41,12 @@ def test_position_supervisor_only_advises():
     result=position_supervisor(p,f)
     assert result["action"]=="review_exit"
     assert result["automatic_close"] is False
+
+
+def test_position_supervisor_requires_dual_confirmation_for_automatic_paper_exit():
+    f=frame_from_close(np.linspace(100,70,100))
+    p=Position("BTC/USD","long",1,100,80,130,100,0,"2025-01-01T00:00:00Z","test")
+    result=position_supervisor(p,f,{"side":"short"})
+    assert result["adverse_trend"] is True
+    assert result["opposite_signal"] is True
+    assert result["automatic_exit_eligible"] is True
