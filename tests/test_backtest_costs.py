@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 import backend.backtest as bt
 
 def test_backtest_trade_pnl_includes_entry_and_exit_fees(monkeypatch):
@@ -18,5 +19,5 @@ def test_backtest_trade_pnl_includes_entry_and_exit_fees(monkeypatch):
     assert result["trades"]>=1
     trade=result["trade_log"][0]
     assert trade["fees"]>0
-    assert abs(trade["pnl"]-((trade["exit"]-trade["entry"])*((10000*.005/2) if False else 1)))>0
-    assert trade["pnl"] < (trade["exit"]-trade["entry"])*((trade["fees"]/(trade["entry"]*.001)) if False else 1000)
+    expected=(trade["exit"]-trade["entry"])*trade["quantity"]-trade["fees"]
+    assert trade["pnl"]==pytest.approx(expected)
