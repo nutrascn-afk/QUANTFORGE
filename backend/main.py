@@ -60,7 +60,8 @@ def persist_broker_state():
         cloud_store.save_state(snapshot)
         return True
     except Exception as exc:
-        cloud_store.last_error=str(exc)
+        cloud_store.last_state_error=str(exc)
+        cloud_store._refresh_error()
         return False
 
 async def run_daily_ai_review():
@@ -209,6 +210,8 @@ async def lifespan(app):
         try:
             store.import_cloud_events(cloud_store.load_events())
         except Exception as exc:
+            cloud_store.last_event_error=str(exc)
+            cloud_store._refresh_error()
             restore_errors.append(f"Event history restore failed: {exc}")
         try:
             snapshot=cloud_store.load_state()
@@ -217,6 +220,8 @@ async def lifespan(app):
             else:
                 persist_broker_state()
         except Exception as exc:
+            cloud_store.last_state_error=str(exc)
+            cloud_store._refresh_error()
             restore_errors.append(f"Paper state restore failed: {exc}")
         if restore_errors:
             cloud_store.last_error="; ".join(restore_errors)
