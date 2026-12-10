@@ -46,13 +46,17 @@ Abre `http://127.0.0.1:8000`; documentación API en `/docs`.
 
 ## Análisis diario con IA (opcional)
 
-QUANTFORGE puede enviar un resumen compacto de operaciones cerradas de Paper Trading a Gemini una vez al día (23:55 UTC). El panel también permite solicitar el análisis manualmente, pero se limita a **un análisis correcto por día UTC**. La IA devuelve hallazgos y experimentos propuestos; no escribe ni modifica código, no cambia parámetros de riesgo y no despliega versiones.
+QUANTFORGE envía a Gemini un resumen compacto de operaciones cerradas de Paper Trading una vez al día (23:55 UTC). El panel permite solicitar el informe manualmente. Además, con al menos 10 operaciones cerradas, Gemini puede proponer hasta tres configuraciones acotadas para la estrategia EMA/RSI/ATR. QUANTFORGE las valida contra una lista blanca de parámetros y ejecuta backtests cronológicos fuera de muestra (70/30), incluyendo comisión, spread y deslizamiento. La evaluación compara cada candidato con la configuración base en los símbolos configurados.
+
+Los candidatos solo se marcan como **elegibles para revisión humana** si superan umbrales conservadores (mínimo 30 operaciones fuera de muestra por símbolo, rentabilidad superior, expectativa positiva y drawdown no peor por más de un punto porcentual). Con menos datos se marcan como insuficientes. Esto no demuestra rentabilidad futura y el backtest sigue siendo simplificado. Esta primera versión optimiza únicamente la estrategia EMA/RSI/ATR parametrizada, no todo el conjunto de tres estrategias en producción. Ningún candidato se activa, modifica el motor, cambia parámetros de riesgo ni despliega código automáticamente; la incorporación queda pendiente de revisión y aprobación humana.
 
 Para activarlo:
 1. Crea una clave de Gemini API en [Google AI Studio](https://aistudio.google.com/apikey).
 2. En Render → servicio `quantforge-api` → Environment, añade `GEMINI_API_KEY` con tu clave. No la publiques ni la compartas por chat.
 3. Opcionalmente configura `GEMINI_MODEL` (por defecto `gemini-3.1-flash-lite`) y `AI_DAILY_REVIEW_ENABLED=true`.
 4. Guarda los cambios y espera al redeploy. En el dashboard aparecerá el panel **QUANTFORGE AI**.
+
+El ciclo de experimentos también puede iniciarse manualmente desde el panel **Generate and test experiments**. Requiere al menos 10 operaciones cerradas; la validación robusta exige 30 o más operaciones fuera de muestra por símbolo para que un candidato pueda pasar a revisión humana.
 
 El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueba el panel de Google AI Studio. En el nivel gratuito, Google indica que el contenido enviado puede utilizarse para mejorar sus productos. El resumen enviado contiene estadísticas y operaciones simuladas, no credenciales, pero revisa esta condición antes de activarlo. La IA puede equivocarse y sus propuestas son hipótesis: deben validarse con backtesting fuera de muestra y paper trading. Nunca se aplican automáticamente.
 
