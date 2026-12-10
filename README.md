@@ -104,3 +104,28 @@ QUANTFORGE includes three core stages, seventeen deterministic specialists and o
 
 A regime-aware Strategy Router prioritizes trend/breakout strategies in directional regimes and mean-reversion in sideways regimes. The research API exposes empirical conditional return frequencies, walk-forward folds, bootstrap Monte Carlo sensitivity, risk-of-ruin estimates and deterministic portfolio stress scenarios. These are historical statistics, not calibrated predictions. GET /api/research summarizes current cached research; POST /api/research/robustness runs a historical robustness report. Strategy experiments now evaluate up to five instruments in each of the six markets when data is available. The Quant Research Lab in the dashboard displays indicative allocations and Monte Carlo results.
 The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist findings; agent telemetry reports last execution and degraded/unavailable data instead of treating every module as successfully executed. Gemini review is available through `POST /api/ai/decision-support`. An optional three-perspective Gemini committee is available through `POST /api/ai/committee`; all three perspectives use the same configured model, are on-demand, and require human review. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
+
+## Portfolio risk and strategy research completion layer
+
+The Quant Research Lab now includes a portfolio-level historical risk report:
+- Gross and net notional exposure as a percentage of equity.
+- Symbol concentration (HHI), market-level exposure, and pairwise return correlations.
+- Historical 95%/99% VaR and Expected Shortfall when at least 60 aligned return observations exist for every open position.
+- Existing deterministic parallel-shock stress scenarios and Monte Carlo ruin sensitivity remain separate diagnostics.
+
+The same lab includes research-only candidate analysis for 20-bar momentum, OLS pairs-reversion z-scores, and ATR-sized adaptive grid levels. These candidates are deliberately **not connected to automatic entries**. Pairs z-scores do not establish cointegration, and grid levels do not model inventory, queue position, funding, or fills.
+
+The predictive logistic model now uses chronological train/calibration/test partitions, Platt calibration, reliability bins, Brier score, a simple momentum benchmark, and feature Population Stability Index drift diagnostics. Calibrated probabilities are still experimental and can decay when market regimes change.
+
+## Operations, market data and persistence
+
+- `GET /api/operations` exposes paper-only mode, autorun, scan cycle coverage, specialist execution telemetry, Supabase status, configured Gemini key count, and recent errors.
+- `GET /api/research/strategies` exposes research-only strategy candidates.
+- `GET /api/portfolio/history` returns persistent portfolio snapshots captured at the end of each market scan. The dashboard still samples live valuation every 10 seconds while open; the persistent history is at scan cadence, not a 10-second tick archive.
+- Scan execution is serialized separately from broker state mutations, so public market downloads no longer hold the broker lock. Cloud persistence calls are made after releasing the broker lock.
+- Supabase startup restoration attempts event-history import and paper-state restoration independently. Event recovery loads the newest bounded history and replays it chronologically.
+- Yahoo Finance 4-hour requests are derived from hourly OHLCV bars; all providers pass OHLCV validation before strategy analysis.
+
+The 95%/99% VaR and Expected Shortfall outputs are historical estimates, not guarantees. They cannot capture future gaps, market closures, provider outages, liquidation cascades, or unknown events. Public market data may be delayed or unavailable. Render Free can sleep/restart and does not guarantee continuous 24/7 execution; the scan loop starts only while the service process is running.
+
+All automatic execution remains paper-only. No broker adapter, real-money order route, or live-trading switch is included. New strategy candidates are not auto-enabled based on a backtest alone.
