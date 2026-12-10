@@ -15,7 +15,7 @@ from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
-from .agents import AgentPipeline,gemini_decision_support
+from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
 from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
@@ -379,6 +379,7 @@ def agent_status():
   {"id":"trade_review","name":"Trade Review","status":"active","mode":"automatic"},
   {"id":"multi_timeframe","name":"Multi-Timeframe Analysis","status":"active","mode":"on_demand"},
   {"id":"gemini_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand"},
+  {"id":"ai_committee","name":"Gemini Multi-Perspective Committee","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand_four_requests"},
   {"id":"order_flow","name":"Order Flow","status":"unavailable","mode":"requires_trade_tape_or_order_book"},
   {"id":"macro_economics","name":"Macro Economics","status":"unavailable","mode":"requires_economic_calendar_and_fundamental_feed"}
  ]
@@ -396,6 +397,19 @@ async def ai_decision_support(req:DecisionSupportRequest):
  except Exception as exc:
   store.log("ai_decision_support_error",{"error":str(exc)})
   raise HTTPException(502,"Gemini Decision Support failed. Check service logs and API quota.")
+
+
+@app.post("/api/ai/committee")
+async def ai_committee(req:DecisionSupportRequest):
+ if not settings.gemini_api_keys:raise HTTPException(503,"Configure GEMINI_API_KEY and optional keys 2–4 to enable the AI committee.")
+ if not req.signals:raise HTTPException(400,"At least one candidate signal is required.")
+ try:
+  result=await gemini_committee_review(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
+  store.log("ai_committee_review",result)
+  return result
+ except Exception as exc:
+  store.log("ai_committee_error",{"error":str(exc)})
+  raise HTTPException(502,"Gemini committee review failed. Check service logs and API quota.")
 
 @app.get("/api/ai/keys")
 def ai_key_status():
