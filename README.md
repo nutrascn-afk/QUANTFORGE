@@ -61,7 +61,7 @@ El ciclo de experimentos también puede iniciarse manualmente desde el panel **G
 
 El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueba el panel de Google AI Studio. En el nivel gratuito, Google indica que el contenido enviado puede utilizarse para mejorar sus productos. El resumen enviado contiene estadísticas y operaciones simuladas, no credenciales, pero revisa esta condición antes de activarlo. La IA puede equivocarse y sus propuestas son hipótesis: deben validarse con backtesting fuera de muestra y paper trading. Nunca se aplican automáticamente.
 
-Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
+El autorun analiza las listas de los seis mercados (cripto, forex, acciones, ETF, materias primas e índices) de forma secuencial; conserva `SCAN_SYMBOLS` como símbolos adicionales para el mercado indicado en `SCAN_MARKET`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos después de completar cada ciclo. En el plan Free, el tiempo total de descarga de datos puede hacer que un ciclo tarde más de 15 minutos; el alojamiento no garantiza ejecución continua.
 
 ## API principal
 - `GET /api/health`, `/api/state`, `/api/autorun`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
@@ -79,7 +79,7 @@ No es HFT ni software financiero de producción; no garantiza datos en tiempo re
 
 ## Specialist agent architecture
 
-QUANTFORGE includes three core stages (market validation, strategy ensemble, and broker risk review), six deterministic specialists, and one optional Gemini reviewer:
+QUANTFORGE's scan pipeline now includes the core validation, strategy ensemble and risk stages, a regime-aware Strategy Router, six original deterministic specialists and seven additional quantitative research agents. Gemini Decision Support and multi-timeframe comparison are on demand. Order Flow and Macro Economics are explicitly marked unavailable until suitable data feeds exist:
 
 - **Market Regime:** classifies recent price action as bullish, bearish, or sideways using EMA structure and ATR-normalized slope.
 - **Anomaly Detection:** flags unusually large candle returns or volume versus a rolling baseline.
