@@ -345,8 +345,12 @@ def operations_status():
         "markets_configured":len(universe),"symbols_configured":sum(len(v) for v in universe.values()),
         "market_coverage":(last_auto_scan_cycle or {}).get("markets",[]),
         "data_quality":{"symbols_reporting":len(latest_research),
+            "stale_symbols":sum(1 for item in latest_research.values()
+                if item.get("data_age_seconds",0) > {"1m":120,"5m":600,"15m":1800,"30m":3600,"1h":7200,"4h":28800,"1d":172800}.get(item.get("timeframe"),7200)),
+            "oldest_age_seconds":max((item.get("data_age_seconds",0) for item in latest_research.values()),default=None),
             "latest_data":[{"symbol":item.get("symbol"),"market":item.get("market"),
-                "data_as_of":item.get("data_as_of")} for item in list(latest_research.values())[-60:] ]},
+                "data_as_of":item.get("data_as_of"),"age_seconds":item.get("data_age_seconds")}
+                for item in list(latest_research.values())[-60:] ]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
         "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
         "recent_errors":errors[:20],
