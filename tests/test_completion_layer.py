@@ -161,3 +161,6 @@ def test_execution_simulator_limit_order_requires_candle_touch():
     assert touched["limit_touched"] is True
     assert untouched["status"] == "unfilled"
     assert untouched["filled_quantity"] == 0
+    marketable = simulate_execution(frame, "buy", 10, "limit", reference * 1.10)
+    assert marketable["status"] in {"filled", "partial"}
+    assert marketable["fill_price"] <= reference
