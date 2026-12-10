@@ -1,7 +1,7 @@
 import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
-from threading import RLock
+from threading import Lock,RLock
 import hmac
 from datetime import datetime,timezone
 from fastapi import FastAPI,HTTPException,Query,Request
@@ -25,6 +25,8 @@ from .telegram import notify
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
+from .risk_engine import portfolio_risk_report
+from .strategy_lab import strategy_lab_report
 
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
@@ -32,6 +34,7 @@ store=Store(settings.database_path);store.set_cloud(cloud_store);market_data=Mar
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 broker_lock=RLock()
+scan_lock=Lock()
 latest_research={}
 latest_research_frames={}
 agent_last_runs={}
@@ -235,13 +238,20 @@ def research_summary():
     allocation=portfolio_allocation(latest_research_frames)
     stress=portfolio_stress_test(positions,marks,fee_rate=settings.fee_rate,
         transaction_cost_bps=settings.spread_bps+settings.slippage_bps)
+    market_map={symbol:market_for_symbol(symbol) for symbol in latest_research_frames}
+    with broker_lock:
+        equity=broker._equity()
+        peak=broker.peak_equity
+    risk=portfolio_risk_report(positions,marks,latest_research_frames,settings.initial_balance,equity,
+        market_by_symbol=market_map,max_exposure=settings.max_exposure,
+        max_drawdown_limit=settings.max_drawdown,peak_equity=peak)
     return {"as_of":datetime.now(timezone.utc).isoformat(),
         "coverage":{"symbols_with_research":len(latest_research),"markets":sorted({v.get("market") for v in latest_research.values()})},
         "latest_symbols":list(latest_research.values())[-60:],
         "portfolio_allocation":allocation,
         "trade_review":store.daily_review_summary(limit=200),
         "monte_carlo":monte_carlo_trade_paths(trades,simulations=1000,initial_balance=settings.initial_balance),
-        "portfolio_stress":stress,
+        "portfolio_stress":stress,"portfolio_risk":risk,
         "open_positions":len(positions),
         "note":"Research outputs are descriptive/indicative, not calibrated predictions or investment advice."}
 
@@ -251,6 +261,29 @@ class RobustnessRequest(BaseModel):
     timeframe:str="1h"
     limit:int=Field(1000,ge=240,le=2000)
     folds:int=Field(4,ge=2,le=8)
+
+@app.get("/api/research/strategies")
+def research_strategies():
+    markets={symbol:item.get("market","unknown") for symbol,item in latest_research.items()}
+    return strategy_lab_report(dict(latest_research_frames),markets,max_pairs=20)
+
+@app.get("/api/operations")
+def operations_status():
+    recent=store.recent(200)
+    errors=[{"ts":e.get("ts"),"kind":e.get("kind"),"payload":e.get("payload")} for e in recent
+            if str(e.get("kind","")).endswith("_error") or e.get("kind")=="auto_scan_market_error"]
+    agents=agent_status()["agents"]
+    universe=automatic_scan_universe()
+    return {"as_of":datetime.now(timezone.utc).isoformat(),
+        "paper_only":settings.paper_mode and not settings.live_trading_enabled,
+        "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds,
+        "last_scan_cycle":last_auto_scan_cycle,"markets_configured":len(universe),
+        "symbols_configured":sum(len(v) for v in universe.values()),
+        "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
+        "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
+        "recent_errors":errors[:20],
+        "limits":{"risk_per_trade":settings.risk_per_trade,"max_exposure":settings.max_exposure,
+                  "max_daily_loss":settings.max_daily_loss,"max_drawdown":settings.max_drawdown}}
 
 @app.post("/api/research/robustness")
 def research_robustness(req:RobustnessRequest):
@@ -471,13 +504,16 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
-   position=broker.positions.get(symbol)
+   with broker_lock:
+    position=broker.positions.get(symbol)
+    open_positions_snapshot=dict(broker.positions)
+    trade_history_snapshot=list(broker.trades)
    order_book=None
    if market=="crypto":
     try:order_book=market_data.order_book(symbol,market,20)
     except Exception:order_book=None
    analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=position,
-       open_positions=broker.positions,trade_history=broker.trades,timeframe=timeframe,
+       open_positions=open_positions_snapshot,trade_history=trade_history_snapshot,timeframe=timeframe,
        fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps,
        order_book=order_book)
    for stage in analysis.get("pipeline",[]):
@@ -493,30 +529,34 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    latest_research_frames[symbol]=frame
    supervisor_closed=False
    closed=None
-   if position and analysis.get("specialists",{}).get("position_supervisor",{}).get("automatic_close"):
-    closed=broker.close(symbol,float(frame.close.iloc[-2]),"supervisor_exit")
-    supervisor_closed=bool(closed and closed.get("closed"))
-   elif position and len(frame)>60:
-    completed=frame.iloc[:-1]
-    current=float(completed.close.iloc[-1]);vol=float(atr(completed).iloc[-1])
-    if vol>0 and ((position.side=="long" and current-position.entry>=2*vol) or
-                  (position.side=="short" and position.entry-current>=2*vol)):
-     candidate=current-2*vol if position.side=="long" else current+2*vol
-     broker.tighten_stop(symbol,candidate,current)
-    closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    selected=analysis["selected_signal"]
-   item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":closed}
+   item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":None}
+   gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
+   with broker_lock:
+    current_position=broker.positions.get(symbol)
+    if current_position and analysis.get("specialists",{}).get("position_supervisor",{}).get("automatic_close"):
+     closed=broker.close(symbol,float(frame.close.iloc[-2]),"supervisor_exit")
+     supervisor_closed=bool(closed and closed.get("closed"))
+    elif current_position and len(frame)>60:
+     completed=frame.iloc[:-1]
+     current=float(completed.close.iloc[-1]);vol=float(atr(completed).iloc[-1])
+     if vol>0 and ((current_position.side=="long" and current-current_position.entry>=2*vol) or
+                   (current_position.side=="short" and current_position.entry-current>=2*vol)):
+      candidate=current-2*vol if current_position.side=="long" else current+2*vol
+      broker.tighten_stop(symbol,candidate,current)
+     closed=broker.mark(symbol,float(frame.close.iloc[-2]))
+    if selected:
+     if supervisor_closed:
+      item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
+     elif not gate.get("allowed",True):
+      item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
+     elif not broker.paused and not broker.lock_reason:
+      item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
+     else:
+      item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
+   item["closed_position"]=closed
    if selected:
     store.log("signal",item)
-    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
-    if supervisor_closed:
-     item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
-    elif not gate.get("allowed",True):
-     item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
-    elif not broker.paused and not broker.lock_reason:
-     item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
-    else:
-     item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
     if item["paper_execution"].get("opened"):
       try:notify(f"QUANTFORGE PAPER: {selected['side'].upper()} {symbol} | {selected['strategy']} | entry {selected['price']:.6f} | stop {selected['stop']:.6f} | target {selected['target']:.6f}")
@@ -533,18 +573,22 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
- with broker_lock:return _scan_impl(symbols,market,timeframe)
+ with scan_lock:return _scan_impl(symbols,market,timeframe)
 
 @app.post("/api/pause")
 def pause():
  with broker_lock:
-  broker.paused=True;store.log("control",{"paused":True});persist_broker_state();return {"paused":True}
+  broker.paused=True
+ store.log("control",{"paused":True});persist_broker_state()
+ return {"paused":True}
 
 @app.post("/api/resume")
 def resume():
  with broker_lock:
   if broker.lock_reason:raise HTTPException(409,f"Risk lock cannot be bypassed: {broker.lock_reason}")
-  broker.paused=False;store.log("control",{"paused":False});persist_broker_state();return {"paused":False}
+  broker.paused=False
+ store.log("control",{"paused":False});persist_broker_state()
+ return {"paused":False}
 
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str,price:float):
