@@ -9,7 +9,7 @@ Python 3.11+.
 
 ```bash
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows: .\\.venv\\Scripts\\activate
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
@@ -18,7 +18,7 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8000
 Abre `http://127.0.0.1:8000`; documentación API en `/docs`. Por seguridad, mantén el servicio en local: no lo expongas directamente a Internet sin autenticación, TLS y controles de acceso.
 
 ## Mercados y datos
-- Cripto: velas OHLCV públicas con CCXT/Kraken spot (Binance can be selected with `CRYPTO_EXCHANGE=binance`).
+- Cripto: velas OHLCV públicas con CCXT/Kraken spot (puedes seleccionar Binance con `CRYPTO_EXCHANGE=binance`).
 - Acciones, ETF, índices, forex y materias primas: Yahoo Finance vía yfinance. Los tickers y la cobertura dependen del proveedor.
 - Los conectores son de solo lectura. Si no hay datos válidos, se devuelve un error; no se generan cotizaciones ficticias.
 - Los datos gratuitos pueden retrasarse, limitarse o sufrir interrupciones. No equivalen a ticks ni a profundidad de mercado.
@@ -45,7 +45,7 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 ## Docker
 ```bash
  docker build -t quantforge .
- docker run --rm -p 8000:8000 -v quantforge-data:/data quantforge
+ docker run --rm -p 127.0.0.1:8000:8000 -v quantforge-data:/data quantforge
 ```
 
 ## API principal
@@ -59,7 +59,7 @@ El escaneo se inicia manualmente desde el dashboard o la API; no hay ejecución 
 ```bash
 python -m pytest -q
 ```
-GitHub Actions ejecuta pruebas unitarias en Python 3.11 y 3.12 con series sintéticas reproducibles. También intenta un smoke-test no bloqueante contra Binance y Yahoo Finance para validar velas públicas reales; puede fallar temporalmente por límites, red o disponibilidad del proveedor sin invalidar las pruebas unitarias.
+GitHub Actions ejecuta pruebas unitarias en Python 3.11 y 3.12 con series sintéticas reproducibles. También intenta un smoke-test no bloqueante contra Kraken y Yahoo Finance para validar velas públicas reales; puede fallar temporalmente por límites, red o disponibilidad del proveedor sin invalidar las pruebas unitarias.
 
 ## Límites importantes
 No es HFT ni software de producción, no garantiza cobertura universal, datos en tiempo real ni rentabilidad. El backtest actual es una simulación simplificada (principalmente posiciones largas y ejecución al cierre de vela), no modela profundidad, financiación, liquidaciones ni todos los gaps intrabar. Evalúa fuera de muestra y con costes conservadores antes de extraer conclusiones. Nunca conectes órdenes reales.
