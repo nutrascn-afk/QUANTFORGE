@@ -39,7 +39,7 @@ def validate_candidate(raw):
 
 async def propose_experiments(summary, model, api_keys=()):
     if not api_keys:
-        raise ValueError("Set GEMINI_API_KEY or GEMINI_API_KEY_2 in the environment.")
+        raise ValueError("Configure GEMINI_API_KEY through GEMINI_API_KEY_4 in the environment.")
     prompt = (
         "Act as a cautious quantitative research analyst. Based only on these PAPER trade statistics, "
         "propose at most 3 testable parameter configurations for the existing EMA/RSI/ATR crossover strategy. "
