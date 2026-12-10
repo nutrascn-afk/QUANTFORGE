@@ -17,3 +17,20 @@ class Store:
         with self.connect() as db:
             rows=db.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?",(limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def pattern_memory(self):
+        import json
+        with self.connect() as db:
+            rows=db.execute("SELECT payload FROM events WHERE kind='trade' ORDER BY id ASC").fetchall()
+        groups={}
+        for row in rows:
+            try: trade=json.loads(row["payload"])
+            except (TypeError,ValueError): continue
+            key=(trade.get("strategy","unknown"),trade.get("symbol","unknown"))
+            g=groups.setdefault(key,{"strategy":key[0],"symbol":key[1],"trades":0,"wins":0,"net_pnl":0.0})
+            pnl=float(trade.get("pnl",0));g["trades"]+=1;g["wins"]+=int(pnl>0);g["net_pnl"]+=pnl
+        result=[]
+        for g in groups.values():
+            g["win_rate"]=round(g["wins"]/g["trades"],4) if g["trades"] else 0
+            g["net_pnl"]=round(g["net_pnl"],2);result.append(g)
+        return sorted(result,key=lambda x:(x["strategy"],x["symbol"]))
