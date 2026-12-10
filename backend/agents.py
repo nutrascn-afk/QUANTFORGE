@@ -3,17 +3,40 @@ from .gemini_client import generate_content
 from .strategies import generate_all_signals
 from .specialists import (market_regime,anomaly_detection,correlation_analysis,
                           news_analysis,sentiment_analysis,position_supervisor)
+from .quant_research import (volatility_forecast,liquidity_proxy,pattern_recognition,
+    execution_quality,black_swan_risk,portfolio_allocation,trade_review)
+
+
+def route_strategy_signals(signals,regime):
+    """Regime-aware selector. A route can abstain; it never creates a signal."""
+    if not signals:
+        return None,{"status":"complete","mode":"no_candidate","reason":"No strategy produced a valid signal."}
+    label=(regime or {}).get("regime","unknown")
+    if label in {"bullish","bearish"}:
+        preferred={"TREND_EMA_RSI","DONCHIAN_BREAKOUT"}
+        matching=[s for s in signals if s.strategy in preferred and s.side==("long" if label=="bullish" else "short")]
+        mode="trend_following"
+    elif label=="sideways":
+        matching=[s for s in signals if s.strategy=="MEAN_REVERSION_BB_RSI"]
+        mode="mean_reversion"
+    else:
+        matching=[];mode="uncertain_abstain"
+    if not matching:
+        return None,{"status":"complete","mode":mode,"reason":f"No signal matches the {label} regime; router abstains."}
+    selected=max(matching,key=lambda s:s.confidence)
+    return selected,{"status":"complete","mode":mode,"reason":f"Selected {selected.strategy} for {label} regime.","selected_strategy":selected.strategy}
 
 class AgentPipeline:
     """Three core stages plus six deterministic specialists; Gemini is on-demand."""
-    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None):
+    def run(self,frame,symbol,market_frames=None,news_items=None,position=None,open_positions=None,closed_trades=None,execution_costs=None):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
         try:
             signals=generate_all_signals(frame,symbol)
-            selected=max(signals,key=lambda s:s.confidence) if signals else None
-            stages.append({"agent":"strategy_ensemble","status":"complete","detail":f"{len(signals)} candidate signals"})
-            stages.append({"agent":"risk_review","status":"complete","detail":"Sizing and hard limits are applied by the paper broker."})
             regime=market_regime(frame)
+            selected,router=route_strategy_signals(signals,regime)
+            stages.append({"agent":"strategy_ensemble","status":"complete","detail":f"{len(signals)} candidate signals; router: {router['mode']}"})
+            stages.append({"agent":"strategy_router","status":router["status"],"detail":router["reason"],"result":router})
+            stages.append({"agent":"risk_review","status":"complete","detail":"Sizing and hard limits are applied by the paper broker."})
             stages.append({"agent":"market_regime","status":regime["status"],"detail":regime.get("regime","unknown"),"result":regime})
             anomaly=anomaly_detection(frame)
             stages.append({"agent":"anomaly_detection","status":anomaly["status"],"detail":anomaly.get("detail",""),"result":anomaly})
@@ -28,6 +51,15 @@ class AgentPipeline:
             else:
                 supervision={"status":"idle","action":"none","reason":"No open position for this symbol.","automatic_close":False}
             stages.append({"agent":"position_supervisor","status":supervision["status"],"detail":supervision["reason"],"result":supervision})
+            volatility=volatility_forecast(frame)
+            liquidity=liquidity_proxy(frame)
+            patterns=pattern_recognition(frame)
+            execution=execution_quality(**(execution_costs or {"fee_rate":0.001,"spread_bps":2,"slippage_bps":3}))
+            black_swan=black_swan_risk(anomaly,news)
+            allocation=portfolio_allocation(market_frames or {symbol:frame})
+            review=trade_review(closed_trades or [])
+            for name,result in [("volatility_forecast",volatility),("liquidity_proxy",liquidity),("pattern_recognition",patterns),("execution_quality",execution),("black_swan_risk",black_swan),("portfolio_allocation",allocation),("trade_review",review)]:
+                stages.append({"agent":name,"status":result.get("status","complete"),"detail":result.get("note",result.get("level",result.get("method","completed"))),"result":result})
             gate_reasons=[]
             if anomaly.get("anomaly"):
                 gate_reasons.append("Abnormal return/volume detected; wait for the market feed/event to normalize.")
@@ -43,7 +75,10 @@ class AgentPipeline:
                     "specialist_gate":gate,
                     "specialists":{"market_regime":regime,"anomaly_detection":anomaly,
                     "correlation_analysis":correlations,"news_analysis":news,
-                    "sentiment_analysis":sentiment,"position_supervisor":supervision}}
+                    "sentiment_analysis":sentiment,"position_supervisor":supervision,
+                    "volatility_forecast":volatility,"liquidity_proxy":liquidity,"pattern_recognition":patterns,
+                    "execution_quality":execution,"black_swan_risk":black_swan,
+                    "portfolio_allocation":allocation,"trade_review":review,"strategy_router":router}}
         except Exception as exc:
             stages.append({"agent":"strategy_ensemble","status":"error","detail":str(exc)})
             return {"symbol":symbol,"signals":[],"selected_signal":None,"pipeline":stages,"error":str(exc)}
