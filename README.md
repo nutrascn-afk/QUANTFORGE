@@ -57,6 +57,9 @@ La publicación web usa GitHub Actions y se actualiza automáticamente en cada c
 - Dashboard: https://nutrascn-afk.github.io/QUANTFORGE/
 - La interfaz se publica automáticamente desde `frontend/` con GitHub Actions. No hace falta clonar el repositorio ni instalar nada para consultar el panel.
 - Pages solo sirve archivos estáticos; el motor Python necesita un servicio backend independiente.
+### Activación inicial de Pages (solo una vez)
+En GitHub abre **Settings → Pages → Build and deployment → Source** y selecciona **GitHub Actions**. La integración conectada puede subir código y ejecutar Actions, pero no tiene permiso administrativo para activar Pages en la configuración del repositorio. Después, entra en **Actions → Deploy QUANTFORGE dashboard to GitHub Pages → Run workflow**. Cuando el despliegue termine correctamente, la URL será https://nutrascn-afk.github.io/QUANTFORGE/.
+
 - Despliegue del backend: [crear servicio desde el blueprint de Render](https://render.com/deploy?repo=https://github.com/nutrascn-afk/QUANTFORGE). El blueprint genera un token API propio. Copia el valor de `API_ACCESS_TOKEN` desde el panel de variables de entorno de Render.
 - En la web de Pages, introduce la URL HTTPS de Render y ese token en **API connection**, y pulsa **Connect**. URL y token se guardan en el almacenamiento local de Safari de ese iPhone.
 - El backend acepta peticiones CORS solo desde el dominio Pages. Las rutas de API requieren el token; la ruta de salud es pública. Nunca se ponen secretos dentro del código publicado en Pages.
