@@ -9,6 +9,7 @@ from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
 from .agents import AgentPipeline
+from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
 from .ai import advise
@@ -83,7 +84,10 @@ def scan(symbols:list[str]=["BTC/USDT","ETH/USDT","SOL/USDT"],market:str="crypto
    item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":closed}
    if selected:
     store.log("signal",item)
-    if not broker.paused and not broker.lock_reason:item["paper_execution"]=broker.open(type("S",(),selected)())
+    if not broker.paused and not broker.lock_reason:
+     item["paper_execution"]=broker.open(Signal(**selected))
+     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
+   if closed and closed.get("closed"):store.log("trade",closed)
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
