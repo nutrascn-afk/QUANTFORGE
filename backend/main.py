@@ -30,6 +30,7 @@ from .risk_engine import portfolio_risk_report
 from .strategy_lab import strategy_lab_report
 from .execution_sim import simulate_execution
 from .macro import fetch_macro_context
+from .fundamentals import get_fundamentals
 
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
@@ -349,6 +350,14 @@ class RobustnessRequest(BaseModel):
     timeframe:str="1h"
     limit:int=Field(1000,ge=240,le=2000)
     folds:int=Field(4,ge=2,le=8)
+
+@app.get("/api/research/fundamentals")
+def research_fundamentals(symbol:str,market:str="stock"):
+    if market not in {"stock","etf","crypto","forex","commodity","index"}:
+        raise HTTPException(400,"Unsupported market category.")
+    result=get_fundamentals(symbol,market)
+    store.log("fundamentals_snapshot",result)
+    return result
 
 @app.get("/api/research/macro")
 def research_macro():
