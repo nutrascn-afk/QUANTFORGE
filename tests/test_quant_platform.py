@@ -113,7 +113,7 @@ def test_paper_broker_scales_risk_and_only_tightens_stops():
     assert broker.positions["X"].stop==105
 
 
-def test_predictive_model_is_chronological_and_labels_uncalibrated_odds():
+def test_predictive_model_is_chronological_and_reports_calibration_and_drift():
     from backend.quant_research import predictive_direction_model
     result=predictive_direction_model(frame(600),horizon=5)
     assert result["status"]=="complete"
