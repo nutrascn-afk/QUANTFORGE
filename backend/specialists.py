@@ -49,12 +49,12 @@ def correlation_analysis(frames):
     returns={}
     for symbol,frame in (frames or {}).items():
         close=pd.to_numeric(frame["close"],errors="coerce").dropna()
-        if len(close)>=4: returns[symbol]=close.pct_change().dropna().tail(100).reset_index(drop=True)
+        if len(close)>=4: returns[symbol]=close.pct_change().dropna().tail(100)
     pairs=[]
     names=list(returns)
     for i,a in enumerate(names):
         for b in names[i+1:]:
-            joined=pd.concat([returns[a],returns[b]],axis=1).dropna()
+            joined=pd.concat([returns[a].rename(a),returns[b].rename(b)],axis=1,join="inner").dropna()
             if len(joined)<20:continue
             value=_finite(joined.iloc[:,0].corr(joined.iloc[:,1]),float("nan"))
             if math.isfinite(value):
