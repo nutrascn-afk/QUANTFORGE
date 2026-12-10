@@ -380,7 +380,7 @@ def predictive_direction_model(frame, horizon=5):
 
 
 
-def portfolio_stress_test(positions, marks=None, shocks=(-.10,-.05,.05,.10),
+def portfolio_stress_test(positions, marks=None, shocks=(-.20,-.10,-.05,.05,.10,.20),
                           fee_rate=.001, transaction_cost_bps=5):
     """Deterministic mark-to-market shocks for current paper positions."""
     marks=marks or {}
