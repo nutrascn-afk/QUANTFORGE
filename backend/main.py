@@ -22,6 +22,9 @@ from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify
+from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
+    walk_forward_validation, portfolio_allocation)
+from .indicators import atr
 
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
@@ -29,6 +32,10 @@ store=Store(settings.database_path);store.set_cloud(cloud_store);market_data=Mar
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 broker_lock=RLock()
+latest_research={}
+latest_research_frames={}
+agent_last_runs={}
+last_auto_scan_cycle=None
 
 def persist_broker_state():
     if not cloud_store.enabled: return False
@@ -53,11 +60,14 @@ async def run_ai_experiment_cycle():
                 "note":"Se necesitan al menos 10 operaciones cerradas para proponer experimentos."}
     else:
         proposals=await propose_experiments(summary,settings.gemini_model,settings.gemini_api_keys)
-        result=evaluate_experiments(market_data,list(settings.scan_symbols),settings.scan_market,settings.scan_timeframe,
-            settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
-            settings.risk_per_trade,proposals)
-        result["status"]="completed"
-        result["closed_trades"]=summary["closed_trades"]
+        market_results={}
+        for market,symbols in automatic_scan_universe().items():
+            market_results[market]=evaluate_experiments(market_data,symbols[:5],market,settings.scan_timeframe,
+                settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
+                settings.risk_per_trade,proposals)
+        result={"status":"completed","markets":market_results,"experiments":proposals,
+                "closed_trades":summary["closed_trades"],
+                "policy":"All six markets evaluated where historical data is available; no automatic strategy activation."}
     store.log("ai_experiment_cycle",result)
     return result
 
@@ -132,7 +142,9 @@ def scan_all_markets():
         "total_errors":sum(item["errors"] for item in market_summaries),
     }
     store.log("auto_scan_cycle",summary)
-    return summary
+    global last_auto_scan_cycle
+    last_auto_scan_cycle={"ts":datetime.now(timezone.utc).isoformat(),**summary}
+    return last_auto_scan_cycle
 
 async def auto_scan_loop():
     while True:
@@ -209,6 +221,50 @@ def public_config():
 def state():
  with broker_lock:return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
 
+def market_for_symbol(symbol):
+    for market,symbols in automatic_scan_universe().items():
+        if symbol in symbols:return market
+    return settings.scan_market
+
+@app.get("/api/research")
+def research_summary():
+    with broker_lock:
+        trades=list(broker.trades[-500:])
+        positions=list(broker.positions.values())
+    allocation=portfolio_allocation(latest_research_frames)
+    return {"as_of":datetime.now(timezone.utc).isoformat(),
+        "coverage":{"symbols_with_research":len(latest_research),"markets":sorted({v.get("market") for v in latest_research.values()})},
+        "latest_symbols":list(latest_research.values())[-60:],
+        "portfolio_allocation":allocation,
+        "trade_review":store.daily_review_summary(limit=200),
+        "monte_carlo":monte_carlo_trade_paths(trades,simulations=1000,initial_balance=settings.initial_balance),
+        "open_positions":len(positions),
+        "note":"Research outputs are descriptive/indicative, not calibrated predictions or investment advice."}
+
+class RobustnessRequest(BaseModel):
+    symbol:str="BTC/USD"
+    market:str="crypto"
+    timeframe:str="1h"
+    limit:int=Field(1000,ge=240,le=2000)
+    folds:int=Field(4,ge=2,le=8)
+
+@app.post("/api/research/robustness")
+def research_robustness(req:RobustnessRequest):
+    try:
+        frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
+        base=run_backtest(frame,settings.initial_balance,settings.fee_rate,settings.spread_bps,
+                          settings.slippage_bps,settings.risk_per_trade)
+        from .optimizer import DEFAULT_PARAMS
+        walk=walk_forward_validation(frame,DEFAULT_PARAMS,settings.initial_balance,settings.fee_rate,
+            settings.spread_bps,settings.slippage_bps,settings.risk_per_trade,req.folds)
+        return {"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe,
+            "backtest":base,"walk_forward":walk,
+            "historical_scenarios":historical_scenario_analysis(frame),
+            "monte_carlo":monte_carlo_trade_paths(base.get("trade_log",[]),initial_balance=settings.initial_balance),
+            "warning":"Historical simulation and bootstrap sensitivity analysis; not a forecast."}
+    except Exception as exc:
+        raise HTTPException(502,f"Research validation unavailable: {exc}")
+
 @app.get("/api/portfolio/valuation")
 def portfolio_valuation():
     with broker_lock:
@@ -224,7 +280,7 @@ def portfolio_valuation():
         price=fallback_marks.get(position.symbol,position.entry)
         fresh=False
         try:
-            frame=market_data.candles(position.symbol,settings.scan_market,"1m",60)
+            frame=market_data.candles(position.symbol,market_for_symbol(position.symbol),"1m",60)
             if not frame.empty:
                 price=float(frame.close.iloc[-1])
                 fresh=True
@@ -232,13 +288,18 @@ def portfolio_valuation():
             pass
         marks[position.symbol]=price
         direction=1 if position.side=="long" else -1
-        gross=(price-position.entry)*position.quantity*direction
         exit_price=price*(1-transaction_cost if position.side=="long" else 1+transaction_cost)
+        gross=(exit_price-position.entry)*position.quantity*direction
         exit_fee=abs(exit_price*position.quantity)*fee_rate
         net=gross-position.entry_fee-exit_fee
         enriched.append({"symbol":position.symbol,"side":position.side,"quantity":position.quantity,
             "entry":position.entry,"mark_price":price,"unrealized_pnl":net,"price_fresh":fresh})
-    equity=cash+sum(p.margin+(marks.get(p.symbol,p.entry)-p.entry)*p.quantity*(1 if p.side=="long" else -1) for p in positions)
+    equity=cash+sum(
+        p.margin
+        +(marks.get(p.symbol,p.entry)*(1-transaction_cost if p.side=="long" else 1+transaction_cost)-p.entry)
+            *p.quantity*(1 if p.side=="long" else -1)
+        -abs(marks.get(p.symbol,p.entry)*(1-transaction_cost if p.side=="long" else 1+transaction_cost)*p.quantity)*fee_rate
+        for p in positions)
     total_pnl=equity-initial_balance
     return {"cash":round(cash,2),"equity":round(equity,2),"initial_balance":initial_balance,
         "total_pnl":round(total_pnl,2),"total_return_pct":round(total_pnl/max(initial_balance,1)*100,4),
@@ -265,20 +326,47 @@ def memory():return {"patterns":store.pattern_memory(),"note":"Historical paper-
 @app.post("/api/advice")
 async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
 
+AGENT_ROSTER=[
+ ("market_validation","Market Validation","automatic"),
+ ("strategy_ensemble","Strategy Router & Ensemble","automatic"),
+ ("risk_review","Risk Review","automatic"),
+ ("market_regime","Market Regime","automatic"),
+ ("anomaly_detection","Anomaly Detection","automatic"),
+ ("correlation_analysis","Correlation Analysis","automatic"),
+ ("news_analysis","News Analysis","automatic"),
+ ("sentiment_analysis","Sentiment Analysis","automatic"),
+ ("position_supervisor","Position Supervisor","paper_auto_exit"),
+ ("liquidity","Liquidity Proxy","automatic"),
+ ("volatility_forecast","Volatility Forecast","automatic"),
+ ("order_flow","Order Flow","requires_order_book_data"),
+ ("macro_economics","Macro Economics","rss_event_triage"),
+ ("multi_timeframe","Multi-Timeframe","derived_from_ohlcv"),
+ ("pattern_recognition","Pattern Recognition","automatic"),
+ ("portfolio_allocation","Portfolio Allocation","indicative_only"),
+ ("execution_quality","Execution Quality","estimated_costs"),
+ ("trade_review","Trade Review","automatic"),
+ ("black_swan","Black Swan Risk","heuristic_alerts"),
+ ("ai_decision_support","Gemini Decision Support","on_demand"),
+]
+
 @app.get("/api/agents")
 def agent_status():
- return {"total":10,"agents":[
-  {"id":"market_validation","name":"Market Validation","status":"active","mode":"automatic"},
-  {"id":"strategy_ensemble","name":"Strategy Ensemble","status":"active","mode":"automatic"},
-  {"id":"risk_review","name":"Risk Review","status":"active","mode":"automatic"},
-  {"id":"market_regime","name":"Market Regime","status":"active","mode":"automatic"},
-  {"id":"anomaly_detection","name":"Anomaly Detection","status":"active","mode":"automatic"},
-  {"id":"correlation_analysis","name":"Correlation Analysis","status":"active","mode":"automatic"},
-  {"id":"news_analysis","name":"News Analysis","status":"active","mode":"automatic"},
-  {"id":"sentiment_analysis","name":"Sentiment Analysis","status":"active","mode":"automatic"},
-  {"id":"position_supervisor","name":"Position Supervisor","status":"active","mode":"advisory_only"},
-  {"id":"ai_decision_support","name":"Gemini Decision Support","status":"active" if settings.gemini_api_keys else "not_configured","mode":"on_demand"}
- ],"safety":"paper-only; specialist outputs do not bypass broker risk controls"}
+    agents=[]
+    for agent_id,name,mode in AGENT_ROSTER:
+        last=agent_last_runs.get(agent_id)
+        if agent_id=="ai_decision_support":
+            status="configured" if settings.gemini_api_keys else "not_configured"
+        elif agent_id=="order_flow":
+            status="unavailable"
+        elif not last:
+            status="idle"
+        else:
+            status="active" if last.get("status") in {"complete","historical_conditional_statistics","proxy_only","estimated","indicative_only","small_sample","throttled","normal","blocked"} else "degraded"
+        agents.append({"id":agent_id,"name":name,"status":status,"mode":mode,
+                       "last_run":last.get("ts") if last else None,"last_detail":last.get("detail") if last else None})
+    return {"total":len(agents),"agents":agents,
+        "configured_gemini_keys":len(settings.gemini_api_keys),
+        "safety":"paper-only; unavailable data is reported explicitly; broker risk controls remain authoritative"}
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
@@ -365,19 +453,42 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   try:
    if symbol in errors:raise RuntimeError(errors[symbol])
    frame=frames[symbol]
-   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=broker.positions.get(symbol),open_positions=broker.positions)
-   # Existing hard stop and target remain authoritative; specialist exit suggestions are advisory.
-   if len(frame)>1:closed=broker.mark(symbol,float(frame.close.iloc[-2]))
-   else:closed=None
+   position=broker.positions.get(symbol)
+   analysis=pipeline.run(frame,symbol,market_frames=frames,news_items=news_items,position=position,
+       open_positions=broker.positions,trade_history=broker.trades,timeframe=timeframe,
+       fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps)
+   for stage in analysis.get("pipeline",[]):
+    agent_last_runs[stage["agent"]]={"status":stage.get("status"),"detail":stage.get("detail"),
+        "ts":datetime.now(timezone.utc).isoformat()}
+   latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
+       "ts":datetime.now(timezone.utc).isoformat(),"selected_signal":analysis.get("selected_signal"),
+       "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
+       "gate":analysis.get("specialist_gate",{})}
+   latest_research_frames[symbol]=frame
+   supervisor_closed=False
+   closed=None
+   if position and analysis.get("specialists",{}).get("position_supervisor",{}).get("automatic_close"):
+    closed=broker.close(symbol,float(frame.close.iloc[-2]),"supervisor_exit")
+    supervisor_closed=bool(closed and closed.get("closed"))
+   elif position and len(frame)>60:
+    completed=frame.iloc[:-1]
+    current=float(completed.close.iloc[-1]);vol=float(atr(completed).iloc[-1])
+    if vol>0 and ((position.side=="long" and current-position.entry>=2*vol) or
+                  (position.side=="short" and position.entry-current>=2*vol)):
+     candidate=current-2*vol if position.side=="long" else current+2*vol
+     broker.tighten_stop(symbol,candidate,current)
+    closed=broker.mark(symbol,float(frame.close.iloc[-2]))
    selected=analysis["selected_signal"]
    item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":closed}
    if selected:
     store.log("signal",item)
     gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
-    if not gate.get("allowed",True):
+    if supervisor_closed:
+     item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
+    elif not gate.get("allowed",True):
      item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
     elif not broker.paused and not broker.lock_reason:
-     item["paper_execution"]=broker.open(Signal(**selected))
+     item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
     else:
      item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
@@ -392,7 +503,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  persist_broker_state()
- return {"results":results,"state":broker.state(),"agent_count":10}
+ return {"results":results,"state":broker.state(),"agent_count":20}
 
 @app.post("/api/scan")
 def scan(symbols:list[str]=Query(default=["BTC/USD","ETH/USD","SOL/USD"]),market:str="crypto",timeframe:str="1h"):
