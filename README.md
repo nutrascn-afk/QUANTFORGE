@@ -15,7 +15,7 @@ pip install -r requirements.txt
 cp .env.example .env
 uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
-Abre `http://127.0.0.1:8000`; documentación API en `/docs`.
+Abre `http://127.0.0.1:8000`; documentación API en `/docs`. Por seguridad, mantén el servicio en local: no lo expongas directamente a Internet sin autenticación, TLS y controles de acceso.
 
 ## Mercados y datos
 - Cripto: velas OHLCV públicas con CCXT/Binance spot.
@@ -41,6 +41,19 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 - Ollama opcional: configura `OLLAMA_URL` y `OLLAMA_MODEL`; si falla, se usa el fallback local.
 - RSS: el endpoint `/api/news` lee los feeds de `NEWS_FEEDS` (URLs separadas por coma).
 - Telegram opcional: configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`; inicia el controlador en otra terminal con `python -m telegram_bot.control`. Comandos: `/status`, `/positions`, `/pause`, `/resume`, `/help`.
+
+## Docker
+\`\`\`bash
+ docker build -t quantforge .
+ docker run --rm -p 8000:8000 -v quantforge-data:/data quantforge
+\`\`\`
+
+## API principal
+- `GET /api/health`, `/api/state`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
+- `POST /api/scan`, `/api/backtest`, `/api/pause`, `/api/resume`
+- `POST /api/advice` (asesor opcional Ollama con fallback local)
+
+El escaneo se inicia manualmente desde el dashboard o la API; no hay ejecución automática de órdenes ni servicio HFT en segundo plano.
 
 ## Pruebas
 ```bash
