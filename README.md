@@ -52,9 +52,10 @@ Los candidatos solo se marcan como **elegibles para revisión humana** si supera
 
 Para activarlo:
 1. Crea una clave de Gemini API en [Google AI Studio](https://aistudio.google.com/apikey).
-2. En Render → servicio `quantforge-api` → Environment, añade `GEMINI_API_KEY` con tu clave. No la publiques ni la compartas por chat.
-3. Opcionalmente configura `GEMINI_MODEL` (por defecto `gemini-3.1-flash-lite`) y `AI_DAILY_REVIEW_ENABLED=true`.
-4. Guarda los cambios y espera al redeploy. En el dashboard aparecerá el panel **QUANTFORGE AI**.
+2. En Render → servicio `quantforge-api` → Environment, añade `GEMINI_API_KEY` con tu primera clave. No la publiques ni la compartas por chat.
+3. Opcionalmente añade `GEMINI_API_KEY_2` con una segunda clave. QUANTFORGE alterna las claves entre peticiones y cambia a la otra si recibe errores de cuota, autenticación, servidor o red; cada clave se intenta como máximo una vez por petición. Los errores de solicitud (por ejemplo, modelo o formato incorrecto) no provocan rotación. Si ambas claves comparten el mismo proyecto/cuota de Google, la segunda no duplica necesariamente el límite disponible.
+4. Opcionalmente configura `GEMINI_MODEL` (por defecto `gemini-3.1-flash-lite`) y `AI_DAILY_REVIEW_ENABLED=true`.
+5. Guarda los cambios y espera al redeploy. El endpoint autenticado `/api/ai/keys` muestra el número de claves configuradas y estadísticas agregadas, nunca sus valores. En el dashboard aparecerá el panel **QUANTFORGE AI**.
 
 El ciclo de experimentos también puede iniciarse manualmente desde el panel **Generate and test experiments**. Requiere al menos 10 operaciones cerradas; la validación robusta exige 30 o más operaciones fuera de muestra por símbolo para que un candidato pueda pasar a revisión humana.
 
