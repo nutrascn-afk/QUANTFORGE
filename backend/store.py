@@ -85,6 +85,11 @@ class Store:
             "by_strategy":by_strategy,"recent_trades":trades[-50:],
             "warning":"Small samples are not statistically reliable. Results are simulated paper trades only."}
 
+    def last_event(self,kind):
+        with self.connect() as db:
+            row=db.execute("SELECT ts,payload FROM events WHERE kind=? ORDER BY id DESC LIMIT 1",(kind,)).fetchone()
+        return dict(row) if row else None
+
     def portfolio_history(self,limit=500):
         with self.connect() as db:
             rows=db.execute("SELECT ts,payload FROM events WHERE kind='portfolio_snapshot' ORDER BY id DESC LIMIT ?",
