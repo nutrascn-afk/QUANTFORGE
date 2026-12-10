@@ -20,10 +20,11 @@ def _yahoo_interval(timeframe):
 
 class MarketData:
     """Read-only public market data with validated OHLCV and provider fallback."""
-    def _finalize(self, frame, timeframe, limit):
+    def _finalize(self, frame, timeframe, limit, resample_4h=False):
         frame = frame.copy()
         frame.index = pd.to_datetime(frame.index, utc=True)
-        frame = _resample_ohlcv(frame, timeframe)
+        if resample_4h:
+            frame = _resample_ohlcv(frame, timeframe)
         return validate_ohlcv(frame).tail(limit)
 
     def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
@@ -58,7 +59,7 @@ class MarketData:
                     if df.empty:
                         raise ValueError("Secondary Yahoo Finance feed returned no candles.")
                     df = df.rename(columns={col: str(col).lower().replace(" ", "_") for col in df.columns})
-                    return self._finalize(df[["open", "high", "low", "close", "volume"]], timeframe, limit)
+                    return self._finalize(df[["open", "high", "low", "close", "volume"]], timeframe, limit, resample_4h=True)
                 except Exception as fallback_error:
                     raise RuntimeError(
                         f"Both {exchange_id} and Yahoo Finance failed: {primary_error}; {fallback_error}"
@@ -77,7 +78,7 @@ class MarketData:
             required = ["open", "high", "low", "close", "volume"]
             if not set(required).issubset(df.columns):
                 raise ValueError("Yahoo Finance response is missing OHLCV columns.")
-            return self._finalize(df[required], timeframe, limit)
+            return self._finalize(df[required], timeframe, limit, resample_4h=True)
         raise ValueError("market must be crypto, stock, forex, commodity, index, or etf.")
 
     def order_book(self, symbol, market="crypto", limit=20):
