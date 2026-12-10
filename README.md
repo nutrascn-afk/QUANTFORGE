@@ -43,7 +43,7 @@ La señal se calcula con velas ya cerradas; el escáner elige la señal con mayo
 - Sin IA externa: explicación determinista local disponible.
 - Ollama opcional: configura `OLLAMA_URL` y `OLLAMA_MODEL`; si falla, se usa el fallback local.
 - RSS: el endpoint `/api/news` lee los feeds de `NEWS_FEEDS` (URLs separadas por coma).
-- Telegram opcional: configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`; inicia el controlador en otra terminal con `python -m telegram_bot.control`. Comandos: `/status`, `/positions`, `/pause`, `/resume`, `/help`.
+- Telegram opcional: configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` para recibir avisos de aperturas/cierres paper; inicia el controlador en otra terminal con `python -m telegram_bot.control`. Comandos: `/status`, `/positions`, `/pause`, `/resume`, `/help`.
 
 ## Docker
 ```bash
