@@ -18,7 +18,7 @@ uvicorn backend.main:app --host 127.0.0.1 --port 8000
 Abre `http://127.0.0.1:8000`; documentación API en `/docs`. Por seguridad, mantén el servicio en local: no lo expongas directamente a Internet sin autenticación, TLS y controles de acceso.
 
 ## Mercados y datos
-- Cripto: velas OHLCV públicas con CCXT/Binance spot.
+- Cripto: velas OHLCV públicas con CCXT/Kraken spot (Binance can be selected with `CRYPTO_EXCHANGE=binance`).
 - Acciones, ETF, índices, forex y materias primas: Yahoo Finance vía yfinance. Los tickers y la cobertura dependen del proveedor.
 - Los conectores son de solo lectura. Si no hay datos válidos, se devuelve un error; no se generan cotizaciones ficticias.
 - Los datos gratuitos pueden retrasarse, limitarse o sufrir interrupciones. No equivalen a ticks ni a profundidad de mercado.
