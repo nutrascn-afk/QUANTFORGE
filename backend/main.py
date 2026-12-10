@@ -356,6 +356,11 @@ def portfolio_valuation():
         "unrealized_pnl":round(sum(p["unrealized_pnl"] for p in enriched),2),
         "open_positions":enriched,"updated_at":datetime.now(timezone.utc).isoformat()}
 
+@app.get("/api/portfolio/history")
+def portfolio_history(limit:int=500):
+    return {"samples":store.portfolio_history(max(1,min(limit,2000))),
+            "source":"persistent paper-scan snapshots; not 10-second tick history"}
+
 @app.get("/api/autorun")
 def autorun_status():
  universe=automatic_scan_universe()
@@ -581,8 +586,10 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    results.append(item)
   except Exception as exc:results.append({"symbol":symbol,"status":"error","error":str(exc)})
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
- persist_broker_state()
  with broker_lock: state=broker.state()
+ store.log("portfolio_snapshot",{"equity":state["equity"],"cash":state["cash"],
+     "drawdown":state["drawdown"],"open_positions":len(state["open_positions"])})
+ persist_broker_state()
  return {"results":results,"state":state,"agent_count":21}
 
 @app.post("/api/scan")
