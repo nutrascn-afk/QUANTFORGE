@@ -5,7 +5,7 @@ from .strategies import generate_all_signals
 from .specialists import (market_regime,anomaly_detection,correlation_analysis,
                           news_analysis,sentiment_analysis,position_supervisor)
 from .quant_research import (volatility_forecast,liquidity_proxy,pattern_recognition,
-    execution_quality,black_swan_risk,portfolio_allocation,trade_review)
+    execution_quality,black_swan_risk,portfolio_allocation,trade_review,volatility_risk_multiplier)
 
 
 def route_strategy_signals(signals,regime):
@@ -40,7 +40,6 @@ class AgentPipeline:
             selected,router=route_strategy_signals(signals,regime)
             stages.append({"agent":"strategy_ensemble","status":"complete","detail":f"{len(signals)} candidate signals; router: {router['mode']}"})
             stages.append({"agent":"strategy_router","status":router["status"],"detail":router["reason"],"result":router})
-            stages.append({"agent":"risk_review","status":"complete","detail":"Sizing and hard limits are applied by the paper broker."})
             stages.append({"agent":"market_regime","status":regime["status"],"detail":regime.get("regime","unknown"),"result":regime})
             anomaly=anomaly_detection(analysis_frame)
             stages.append({"agent":"anomaly_detection","status":anomaly["status"],"detail":anomaly.get("detail",""),"result":anomaly})
@@ -56,6 +55,9 @@ class AgentPipeline:
                 supervision={"status":"idle","action":"none","reason":"No open position for this symbol.","automatic_close":False}
             stages.append({"agent":"position_supervisor","status":supervision["status"],"detail":supervision["reason"],"result":supervision})
             volatility=volatility_forecast(analysis_frame)
+            risk_multiplier=volatility_risk_multiplier(volatility)
+            if selected:selected.risk_multiplier=risk_multiplier
+            stages.append({"agent":"risk_review","status":"complete","detail":f"Broker hard limits apply; volatility risk multiplier x{risk_multiplier:.2f}."})
             liquidity=liquidity_proxy(analysis_frame)
             patterns=pattern_recognition(frame)
             execution=execution_quality(**(execution_costs or {"fee_rate":0.001,"spread_bps":2,"slippage_bps":3}))
