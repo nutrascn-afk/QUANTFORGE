@@ -1,0 +1,74 @@
+import numpy as np
+import pandas as pd
+
+from backend.risk_engine import portfolio_risk_report
+from backend.strategy_lab import (
+    adaptive_grid_plan, momentum_candidate, pairs_reversion_candidate,
+)
+
+
+def make_frame(n=180, drift=0.001, phase=0.0):
+    idx = pd.date_range("2025-01-01", periods=n, freq="h", tz="UTC")
+    x = np.arange(n)
+    close = 100 * np.exp(drift * x + 0.008 * np.sin(x / 7 + phase))
+    return pd.DataFrame({
+        "open": close * 0.999, "high": close * 1.004,
+        "low": close * 0.996, "close": close,
+        "volume": np.full(n, 1000.0),
+    }, index=idx)
+
+
+def test_portfolio_risk_report_handles_empty_portfolio():
+    result = portfolio_risk_report([], {}, {}, 10000, 10000)
+    assert result["status"] == "no_open_positions"
+    assert result["historical_var_95"] is None
+    assert result["gross_exposure"] == 0
+
+
+def test_portfolio_risk_report_calculates_var_es_and_concentration():
+    frames = {"A": make_frame(), "B": make_frame(drift=-0.0002, phase=1.2)}
+    positions = [
+        {"symbol": "A", "side": "long", "quantity": 10, "entry": 100},
+        {"symbol": "B", "side": "short", "quantity": 5, "entry": 100},
+    ]
+    result = portfolio_risk_report(
+        positions, {"A": 110, "B": 95}, frames, 10000, 10000,
+        market_by_symbol={"A": "stock", "B": "stock"},
+        max_exposure=0.25, peak_equity=10000,
+    )
+    assert result["status"] == "historical_risk"
+    assert result["observations"] >= 60
+    assert result["historical_var_95"] is not None
+    assert result["historical_es_95"] is not None
+    assert result["symbol_concentration_hhi"] > 0
+    assert result["market_exposure"]["stock"]["notional"] == 1575
+
+
+def test_risk_report_is_explicit_when_history_is_not_aligned():
+    result = portfolio_risk_report(
+        [{"symbol": "A", "side": "long", "quantity": 1, "entry": 100}],
+        {"A": 100}, {"A": make_frame(40)}, 10000, 10000,
+    )
+    assert result["status"] == "exposure_only"
+    assert result["historical_es_99"] is None
+    assert any("60 aligned" in warning for warning in result["warnings"])
+
+
+def test_momentum_candidate_and_grid_are_research_only():
+    frame = make_frame(drift=0.002)
+    momentum = momentum_candidate(frame, "A")
+    grid = adaptive_grid_plan(frame, "A")
+    assert momentum["status"] == "candidate"
+    assert momentum["side"] == "long"
+    assert grid["status"] == "indicative_plan"
+    assert len(grid["levels"]) == 7
+    assert "not routed" in momentum["warning"]
+
+
+def test_pairs_candidate_requires_aligned_history_and_discloses_limits():
+    a = make_frame(drift=0.0005)
+    b = make_frame(drift=0.0004, phase=0.5)
+    result = pairs_reversion_candidate(a, b, "A", "B")
+    assert result["status"] in {"candidate", "no_signal"}
+    assert result["observations"] >= 80
+    assert "cointegration" in result["warning"]
