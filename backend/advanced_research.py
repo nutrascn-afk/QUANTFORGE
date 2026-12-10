@@ -116,7 +116,7 @@ def _metrics(frame, positions, fee_rate, spread_bps, slippage_bps, name):
 
 def mean_reversion_research(frame, symbol, fee_rate=0.001, spread_bps=2.0, slippage_bps=3.0):
     data = _clean(frame, 100)
-    signals = mean_reversion_signals(data)
+    signals = mean_reversion_signals(frame)
     if data is None or signals is None:
         return {"status": "insufficient_data", "symbol": symbol}
     positions, z, rsi = signals
@@ -131,7 +131,7 @@ def mean_reversion_research(frame, symbol, fee_rate=0.001, spread_bps=2.0, slipp
 
 def breakout_research(frame, symbol, fee_rate=0.001, spread_bps=2.0, slippage_bps=3.0):
     data = _clean(frame, 100)
-    signals = breakout_signals(data)
+    signals = breakout_signals(frame)
     if data is None or signals is None:
         return {"status": "insufficient_data", "symbol": symbol}
     positions, volume_ratio = signals
