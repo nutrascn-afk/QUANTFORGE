@@ -1,0 +1,39 @@
+import numpy as np
+import pandas as pd
+import pytest
+from backend.indicators import ema,rsi,atr,validate_ohlcv
+from backend.risk import size_position
+from backend.paper import PaperBroker
+from backend.strategy import Signal
+from backend.backtest import run_backtest
+
+def candles(n=240):
+ idx=pd.date_range("2024-01-01",periods=n,freq="h",tz="UTC")
+ close=100+np.linspace(0,25,n)+np.sin(np.arange(n)/5)*2
+ return pd.DataFrame({"open":close-.3,"high":close+1,"low":close-1,"close":close,"volume":1000},index=idx)
+
+def test_indicators_are_valid():
+ f=candles();assert ema(f.close,20).iloc[-1]>0
+ assert 0<=rsi(f.close).iloc[-1]<=100 and atr(f).iloc[-1]>0
+
+def test_invalid_ohlcv_rejected():
+ with pytest.raises(ValueError):validate_ohlcv(pd.DataFrame())
+
+def test_position_sizing_obeys_limits():
+ d=size_position(10000,100,95,.01,.2)
+ assert d.allowed and d.quantity*5<=100+1e-9 and d.quantity*100<=2000+1e-9
+
+def test_paper_broker_fees_and_margin_accounting():
+ b=PaperBroker(balance=10000,fee_rate=.001,spread_bps=0,slippage_bps=0)
+ s=Signal("TEST","long",100,95,115,.7,"test","unit")
+ assert b.open(s)["opened"] and b.cash<10000
+ closed=b.close("TEST",110);assert closed["closed"] and closed["pnl"]>0
+ assert b.cash>10000 and not b.state()["open_positions"]
+
+def test_duplicate_position_is_blocked():
+ b=PaperBroker();s=Signal("TEST","long",100,95,115,.7,"test","unit")
+ assert b.open(s)["opened"] and not b.open(s)["opened"]
+
+def test_backtest_reproducible():
+ f=candles();a=run_backtest(f);assert a==run_backtest(f)
+ assert a["initial_balance"]==10000 and "return_pct" in a
