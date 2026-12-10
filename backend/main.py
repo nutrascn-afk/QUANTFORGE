@@ -51,7 +51,6 @@ def completed_bar_as_of(frame):
     previous,current=frame.index[-2],frame.index[-1]
     value=previous+(current-previous)
     return value.to_pydatetime() if hasattr(value,"to_pydatetime") else value
-last_auto_scan_alert_fingerprint=None
 
 def persist_broker_state():
     if not cloud_store.enabled: return False
