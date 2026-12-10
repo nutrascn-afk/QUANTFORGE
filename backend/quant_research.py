@@ -169,7 +169,7 @@ def historical_scenario_analysis(frame, horizon=5):
     regime=pd.Series("sideways",index=close.index)
     regime.loc[fast>slow]="bullish"
     regime.loc[fast<slow]="bearish"
-    current=regime.iloc[-2] if len(regime)>1 else regime.iloc[-1]
+    current=regime.iloc[-1]
     forward=close.shift(-int(horizon))/close-1
     sample=forward.loc[regime.eq(current)].dropna().tail(500)
     if len(sample)<20:
