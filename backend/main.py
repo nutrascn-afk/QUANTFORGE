@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
+from threading import RLock
 from fastapi import FastAPI,HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +20,7 @@ settings.validate()
 store=Store(settings.database_path);market_data=MarketData();pipeline=AgentPipeline()
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
+broker_lock=RLock()
 
 async def auto_scan_loop():
     while True:
@@ -57,7 +59,8 @@ def home():
 def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"version":"1.1.0"}
 
 @app.get("/api/state")
-def state():return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
+def state():
+ with broker_lock:return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
 
 @app.get("/api/autorun")
 def autorun_status():return {"enabled":settings.bot_autorun,"interval_seconds":settings.scan_interval_seconds,"symbols":settings.scan_symbols,"market":settings.scan_market,"timeframe":settings.scan_timeframe}
@@ -92,8 +95,7 @@ def backtest(req:BacktestRequest):
   return result
  except Exception as exc:raise HTTPException(502,f"Backtest could not run: {exc}")
 
-@app.post("/api/scan")
-def scan(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",timeframe:str="1h"):
+def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",timeframe:str="1h"):
  if not 1<=len(symbols)<=20:raise HTTPException(400,"Scan requires 1–20 symbols.")
  results=[]
  for symbol in symbols:
@@ -116,17 +118,24 @@ def scan(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",t
  store.log("scan",{"market":market,"timeframe":timeframe,"results":results})
  return {"results":results,"state":broker.state()}
 
+@app.post("/api/scan")
+def scan(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="crypto",timeframe:str="1h"):
+ with broker_lock:return _scan_impl(symbols,market,timeframe)
+
 @app.post("/api/pause")
 def pause():
- broker.paused=True;store.log("control",{"paused":True});return {"paused":True}
+ with broker_lock:
+  broker.paused=True;store.log("control",{"paused":True});return {"paused":True}
 
 @app.post("/api/resume")
 def resume():
- if broker.lock_reason:raise HTTPException(409,f"Risk lock cannot be bypassed: {broker.lock_reason}")
- broker.paused=False;store.log("control",{"paused":False});return {"paused":False}
+ with broker_lock:
+  if broker.lock_reason:raise HTTPException(409,f"Risk lock cannot be bypassed: {broker.lock_reason}")
+  broker.paused=False;store.log("control",{"paused":False});return {"paused":False}
 
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str,price:float):
- result=broker.close(symbol,price)
- if result.get("closed"):store.log("trade",result)
- return result
+ with broker_lock:
+  result=broker.close(symbol,price)
+  if result.get("closed"):store.log("trade",result)
+  return result
