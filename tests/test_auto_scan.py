@@ -52,3 +52,5 @@ def test_agent_idle_and_insufficient_data_are_not_degraded():
     assert main.agent_health_status("insufficient_data") == "idle"
     assert main.agent_health_status("complete") == "active"
     assert main.agent_health_status("error") == "degraded"
+
+# Keep freshness and idle-state regression checks in the normal backend CI suite.
