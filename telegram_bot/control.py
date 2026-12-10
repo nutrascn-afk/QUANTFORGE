@@ -1,5 +1,7 @@
 """Optional Telegram polling controller. Run separately: python -m telegram_bot.control"""
 import os,time,requests
+from dotenv import load_dotenv
+load_dotenv()
 
 API=os.getenv("QUANTFORGE_URL","http://127.0.0.1:8000")
 TOKEN=os.getenv("TELEGRAM_BOT_TOKEN","")
