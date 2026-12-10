@@ -187,3 +187,15 @@ def test_pairs_reversion_backtest_reports_cost_adjusted_metrics():
     assert result["net_of_estimated_costs"] is True
     assert result["observations"] >= 100
     assert "cointegration" in result["warning"]
+
+
+def test_fred_macro_parser_returns_latest_observation_and_change():
+    from backend.macro import parse_fred_csv
+    result = parse_fred_csv(
+        "observation_date,DFF\n2026-01-01,3.75\n2026-01-02,3.80\n",
+        "DFF",
+    )
+    assert result["value"] == 3.8
+    assert result["previous_value"] == 3.75
+    assert result["change"] == 0.05
+    assert result["unit"] == "%"
