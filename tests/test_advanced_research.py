@@ -78,3 +78,19 @@ def test_historical_execution_replay_splits_market_order_across_bars():
     assert result["average_fill_price"] > 0
     assert result["fees"] > 0
     assert "queue position" in result["limitations"]
+
+
+def test_strategy_lab_exposes_advanced_research_sections():
+    from backend.strategy_lab import strategy_lab_report
+    x = np.arange(240)
+    frames = {
+        "A": frame_from_close(100 * np.exp(0.001 * x + 0.01 * np.sin(x / 8))),
+        "B": frame_from_close(80 * np.exp(0.0008 * x + 0.01 * np.sin(x / 8 + 0.2))),
+    }
+    result = strategy_lab_report(frames, {"A": "stock", "B": "stock"}, max_pairs=4)
+    assert "mean_reversion" in result["advanced_candidates"]
+    assert "breakout" in result["advanced_candidates"]
+    assert "cointegration_tests" in result
+    assert result["cross_asset_momentum"]["status"] == "complete"
+    assert "mean_reversion" in result["backtests"]
+    assert "breakout" in result["backtests"]
