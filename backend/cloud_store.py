@@ -24,6 +24,7 @@ class SupabasePersistence:
             f"{self.url}/rest/v1/{table}",
             headers={
                 "apikey": self.secret_key,
+                "Authorization": f"Bearer {self.secret_key}",
                 "Content-Type": "application/json",
                 **kwargs.pop("headers", {}),
             },
