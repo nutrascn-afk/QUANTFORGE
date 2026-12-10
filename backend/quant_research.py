@@ -11,7 +11,8 @@ def _num(value, default=0.0):
         return default
 
 def volatility_forecast(frame, horizon=5):
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce").dropna()
     if len(close)<65:
         return {"status":"insufficient_data","forecast_horizon_bars":horizon}
     returns=close.pct_change().dropna()
@@ -20,7 +21,7 @@ def volatility_forecast(frame, horizon=5):
     ewma_var=returns.pow(2).ewm(span=20,adjust=False).mean().iloc[-1]
     ewma_vol=math.sqrt(max(_num(ewma_var),0))*math.sqrt(horizon)
     realized=_num(recent.std(ddof=1))*math.sqrt(horizon)
-    high_low=(pd.to_numeric(frame["high"],errors="coerce")-pd.to_numeric(frame["low"],errors="coerce")).tail(14)
+    high_low=(pd.to_numeric(data["high"],errors="coerce")-pd.to_numeric(data["low"],errors="coerce")).tail(14)
     atr_pct=_num(high_low.mean()/close.iloc[-1]*100)
     ratio=realized/max(_num(baseline.std(ddof=1))*math.sqrt(horizon),1e-12)
     return {"status":"complete","forecast_horizon_bars":horizon,"ewma_volatility_pct":round(ewma_vol*100,3),
@@ -30,8 +31,9 @@ def volatility_forecast(frame, horizon=5):
             "note":"Historical volatility estimate; not a guaranteed forward forecast."}
 
 def liquidity_proxy(frame):
-    close=pd.to_numeric(frame["close"],errors="coerce")
-    volume=pd.to_numeric(frame["volume"],errors="coerce").fillna(0)
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce")
+    volume=pd.to_numeric(data["volume"],errors="coerce").fillna(0)
     dollar_volume=(close*volume).dropna()
     dollar_volume=dollar_volume[dollar_volume.map(math.isfinite)]
     if len(dollar_volume)<20:
@@ -108,7 +110,8 @@ def trade_review(trades,initial_balance=10000.0):
 def multi_timeframe_analysis(frames_by_timeframe):
     results={}
     for timeframe,frame in (frames_by_timeframe or {}).items():
-        close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+        data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+        close=pd.to_numeric(data["close"],errors="coerce").dropna()
         if len(close)<55:results[timeframe]={"status":"insufficient_data","regime":"unknown"};continue
         fast=close.ewm(span=20,adjust=False).mean().iloc[-1];slow=close.ewm(span=50,adjust=False).mean().iloc[-1]
         results[timeframe]={"status":"complete","regime":"bullish" if fast>slow else "bearish" if fast<slow else "sideways"}
@@ -141,7 +144,7 @@ def derive_timeframe_frames(frame, source_timeframe="1h"):
     """Build higher-timeframe OHLCV bars from the same feed; never fetch synthetic data."""
     if frame is None or frame.empty or not isinstance(frame.index, pd.DatetimeIndex):
         return {source_timeframe: frame} if frame is not None else {}
-    base=frame.sort_index()
+    base=(frame.iloc[:-1] if len(frame)>1 else frame).sort_index()
     result={source_timeframe:base}
     rules={"15m":["1h","4h","1D"],"30m":["2h","4h","1D"],
            "1h":["4h","1D"],"2h":["4h","1D"],"4h":["1D"],"1d":[],"1D":[]}
@@ -157,7 +160,8 @@ def derive_timeframe_frames(frame, source_timeframe="1h"):
 
 def historical_scenario_analysis(frame, horizon=5):
     """Empirical forward-return frequencies conditional on the current EMA regime, not a forecast."""
-    close=pd.to_numeric(frame["close"],errors="coerce").dropna()
+    data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
+    close=pd.to_numeric(data["close"],errors="coerce").dropna()
     if len(close)<80:
         return {"status":"insufficient_data","horizon_bars":horizon,"sample_size":0}
     fast=close.ewm(span=20,adjust=False).mean()
