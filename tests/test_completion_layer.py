@@ -40,6 +40,11 @@ def test_portfolio_risk_report_calculates_var_es_and_concentration():
     assert result["observations"] >= 60
     assert result["historical_var_95"] is not None
     assert result["historical_es_95"] is not None
+    assert result["historical_var_99"] is None
+    assert result["var_99_minimum_observations"] == 250
+    assert result["worst_observed_one_bar_loss"] is not None
+    assert result["return_horizon"].startswith("One source candle")
+    assert result["bar_intervals"]["A"] == "0 days 01:00:00"
     assert result["symbol_concentration_hhi"] > 0
     assert result["market_exposure"]["stock"]["notional"] == 1575
 
