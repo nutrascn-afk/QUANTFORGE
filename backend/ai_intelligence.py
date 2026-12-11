@@ -205,7 +205,7 @@ def _event_payload(event: dict) -> dict:
 
 def record_and_resolve_forecasts(store, symbol: str, market: str, timeframe: str,
                                  data_as_of: str, close_price: float,
-                                 forecast: dict) -> dict:
+                                 forecast: dict, price_history: list[dict] | None = None) -> dict:
     """Persist each completed-bar forecast once and resolve it after its horizon."""
     from datetime import datetime
 
@@ -257,21 +257,37 @@ def record_and_resolve_forecasts(store, symbol: str, market: str, timeframe: str
             try:
                 issued = datetime.fromisoformat(str(payload["data_as_of"]).replace("Z", "+00:00"))
                 horizon = int(payload.get("horizon_bars", 5))
-                due = issued.timestamp() + horizon * seconds
-                if current_ts.timestamp() < due:
+                target_ts = issued.timestamp() + horizon * seconds
+                if current_ts.timestamp() < target_ts:
                     continue
                 initial = float(payload["price"])
                 probability = float(payload["probability_up"])
                 if initial <= 0 or not (0 <= probability <= 1):
                     continue
+                outcome_price = price
+                outcome_ts = str(data_as_of)
+                if price_history:
+                    candidates = []
+                    for sample in price_history:
+                        try:
+                            sample_ts = datetime.fromisoformat(str(sample["ts"]).replace("Z", "+00:00"))
+                            sample_price = float(sample["close"])
+                            if target_ts <= sample_ts.timestamp() <= current_ts.timestamp() and sample_price > 0:
+                                candidates.append((sample_ts, sample_price))
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                    if not candidates:
+                        continue
+                    sample_ts, outcome_price = min(candidates, key=lambda item: item[0])
+                    outcome_ts = sample_ts.isoformat()
             except (KeyError, TypeError, ValueError):
                 continue
-            actual_up = price > initial
+            actual_up = outcome_price > initial
             store.log("predictive_forecast_resolved", {
                 "forecast_event_id": event_id, "symbol": symbol,
                 "market": payload.get("market"), "timeframe": timeframe,
-                "issued_at": payload.get("data_as_of"), "resolved_at": str(data_as_of),
-                "horizon_bars": horizon, "entry_price": initial, "exit_price": price,
+                "issued_at": payload.get("data_as_of"), "resolved_at": outcome_ts,
+                "horizon_bars": horizon, "entry_price": initial, "exit_price": outcome_price,
                 "probability_up": probability, "actual_up": actual_up,
                 "brier_score": (probability - float(actual_up)) ** 2,
                 "correct_direction": (probability >= .5) == actual_up,
