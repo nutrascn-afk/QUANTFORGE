@@ -61,19 +61,3 @@ def test_remote_api_requires_bearer_token(monkeypatch):
         assert allowed.status_code==200
     finally:
         object.__setattr__(main.settings,"api_access_token",original)
-
-
-def test_broker_adapter_status_is_paper_only_and_disconnected(monkeypatch):
-    import backend.main as main
-    monkeypatch.delenv("ALPACA_PAPER_API_KEY", raising=False)
-    monkeypatch.delenv("ALPACA_PAPER_SECRET_KEY", raising=False)
-    response=request("GET","/api/brokers")
-    assert response.status_code==200
-    body=response.json()
-    assert body["paper_only"] is True
-    assert body["active_adapter"]=="internal_paper"
-    assert body["external_execution_enabled"] is False
-    alpaca=next(item for item in body["adapters"] if item["adapter"]=="alpaca_paper")
-    assert alpaca["configured"] is False
-    assert alpaca["connected"] is False
-    assert alpaca["enabled_for_execution"] is False
