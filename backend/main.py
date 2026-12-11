@@ -407,15 +407,6 @@ def health():return {"status":"ok","mode":"paper-only","live_trading":False,"aut
 def persistence_status():
  return {**cloud_store.status(),"configured":cloud_store.enabled,"storage":"supabase" if cloud_store.enabled else "local-only","mode":"paper-only"}
 
-@app.get("/api/brokers")
-def broker_adapter_status():
-    return {"paper_only":True,"active_adapter":"internal_paper",
-        "external_execution_enabled":False,
-        "adapters":[{"adapter":"internal_paper","configured":True,"connected":True,
-                     "enabled_for_execution":True},
-                    AlpacaPaperAdapter.from_environment().status()],
-        "notice":"Alpaca Paper is prepared but deliberately disconnected. QUANTFORGE continues to execute only in its internal simulator."}
-
 @app.get("/api/config")
 def public_config():
  return {"risk_per_trade":settings.risk_per_trade,"max_exposure":settings.max_exposure,"max_daily_loss":settings.max_daily_loss,"max_drawdown":settings.max_drawdown,"paper_mode":settings.paper_mode,"live_trading_enabled":settings.live_trading_enabled}
