@@ -14,7 +14,11 @@ async def advise(signal:dict,context:str=""):
             response=await client.post(base+"/api/generate",json={"model":os.getenv("OLLAMA_MODEL","qwen2.5:3b"),
                 "prompt":"Explain this paper-trading signal cautiously. Do not predict returns. "+str(signal)+" "+context,"stream":False})
             response.raise_for_status();body=response.json()
-            return {"provider":"ollama","summary":body.get("response","").strip(),"caution":local["caution"]}
+            summary=str(body.get("response","")).strip()
+            if not summary:
+                raise RuntimeError("Ollama returned an empty response.")
+            return {"provider":"ollama","model":os.getenv("OLLAMA_MODEL","qwen2.5:3b"),
+                "summary":summary,"caution":local["caution"]}
     except Exception as exc:
         return {**local,"fallback_reason":str(exc)}
 
