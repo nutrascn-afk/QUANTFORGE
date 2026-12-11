@@ -6,7 +6,7 @@ def test_gemini_committee_runs_three_distinct_bounded_perspectives(monkeypatch):
     calls=[]
     async def fake_generate(model,prompt,config,keys):
         calls.append((prompt,keys,config))
-        return {"candidates":[{"content":{"parts":[{"text":"Veredicto: review_only. Revisar riesgos y datos faltantes."}]}}]}
+        return {"candidates":[{"content":{"parts":[{"text":"{\"assessment\":\"Revisar\",\"strongest_evidence\":\"Datos paper\",\"main_risks\":[],\"missing_information\":[],\"verdict\":\"review_only\"}"}]}}]}
     monkeypatch.setattr("backend.agents.generate_content",fake_generate)
     result=asyncio.run(gemini_committee_review([{"symbol":"BTC/USD","side":"long"}],
         "paper-only test context","test-model",("k1","k2","k3","k4")))
@@ -15,7 +15,7 @@ def test_gemini_committee_runs_three_distinct_bounded_perspectives(monkeypatch):
     assert len(calls)==3
     assert len({review["role"] for review in result["reviews"]})==3
     assert result["advisory_only"] is True
-    assert result["consensus"]=="human_review_required"
+    assert result["consensus"]=="review_only"
 
 
 def test_gemini_committee_rejects_missing_keys():
