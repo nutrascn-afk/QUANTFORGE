@@ -38,14 +38,11 @@ def test_valuation_uses_same_equity_as_broker_state():
 
     assert valuation["equity"] == state["equity"]
     assert valuation["cash"] == state["cash"]
-    assert valuation["open_positions"] == [
-        {
-            **valuation["open_positions"][0],
-        },
-        {
-            **valuation["open_positions"][1],
-        },
-    ]
+    assert valuation["open_positions"][0]["mark_price"] == 51_000.0
+    assert valuation["open_positions"][1]["mark_price"] == 1_950.0
+    assert valuation["open_positions"][0]["unrealized_pnl"] == 18.47
+    assert valuation["open_positions"][1]["unrealized_pnl"] == 23.54
+    assert valuation["unrealized_pnl"] == 42.01
     assert {p["symbol"] for p in valuation["open_positions"]} == {
         "BTC/USD", "ETH/USD"
     }
