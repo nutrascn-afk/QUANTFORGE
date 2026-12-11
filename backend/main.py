@@ -471,10 +471,26 @@ async def telegram_webhook(request: Request):
         return {"ok": True, "ignored": True}
     command = command_text.split()[0].split("@")[0].lower()
     if command == "/status":
+        as_of = datetime.now(timezone.utc).isoformat()
         with broker_lock:
             current = broker.state()
-        reply = (f"QUANTFORGE PAPER\nEquity: {current.get('equity')}\n"
-                 f"Cash: {current.get('cash')}\nPositions: {len(current.get('open_positions', []))}\n"
+            status_snapshot = {
+                "equity": current.get("equity"),
+                "cash": current.get("cash"),
+                "drawdown": current.get("drawdown"),
+                "open_positions": len(current.get("open_positions", [])),
+                "positions": current.get("open_positions", []),
+                "as_of": as_of,
+                "source": "telegram_status",
+            }
+        # Keep the Telegram reading auditable and persist the exact state it displayed.
+        store.log("telegram_status_snapshot", status_snapshot)
+        store.log("portfolio_snapshot", status_snapshot)
+        persist_broker_state()
+        reply = (f"QUANTFORGE PAPER\nAs of: {as_of}\n"
+                 f"Equity: {current.get('equity')}\n"
+                 f"Cash: {current.get('cash')}\n"
+                 f"Positions: {len(current.get('open_positions', []))}\n"
                  f"Risk lock: {current.get('lock_reason') or 'none'}\n"
                  f"Scanner paused: {current.get('paused', False)}")
     elif command == "/positions":
@@ -523,7 +539,10 @@ def public_config():
 
 @app.get("/api/state")
 def state():
- with broker_lock:return {**broker.state(),"autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
+ with broker_lock:
+  current=broker.state()
+ return {"as_of":datetime.now(timezone.utc).isoformat(),**current,
+         "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds}
 
 def market_for_symbol(symbol):
     for market,symbols in automatic_scan_universe().items():
