@@ -136,7 +136,7 @@ The predictive logistic model now uses chronological train/calibration/test part
 
 The 95%/99% VaR and Expected Shortfall outputs are historical estimates, not guarantees. They cannot capture future gaps, market closures, provider outages, liquidation cascades, or unknown events. Public market data may be delayed or unavailable. Render Free can sleep/restart and does not guarantee continuous 24/7 execution; the scan loop starts only while the service process is running.
 
-All automatic execution remains paper-only. An isolated Alpaca Paper adapter is included for account/order reconciliation tests, but it is deliberately not connected to the active execution path and reports `connected=false` until separately configured and reviewed. QUANTFORGE continues to use its internal simulator. No real-money order route or live-trading switch exists. New strategy candidates are not auto-enabled based on a backtest alone.
+All automatic execution remains paper-only and uses QUANTFORGE's internal simulator. No external broker adapter, broker credentials, real-money order route, or live-trading switch is included. New strategy candidates are not auto-enabled based on a backtest alone.
 
 ### Advanced strategy research and historical execution replay
 
@@ -146,10 +146,9 @@ All automatic execution remains paper-only. An isolated Alpaca Paper adapter is 
 - Strategy research reports net-of-estimated-costs return, maximum drawdown, bar Sharpe (not annualized), profit factor where defined, exposure and trade-entry counts. None of these candidates are enabled for automatic paper entries.
 
 
-## Portfolio risk budget and broker adapter boundary
+## Portfolio risk budget and position supervision
 
-- The scan pipeline now applies a deterministic per-market inverse-volatility risk budget and reduces the multiplier further when the candidate is highly correlated with an already-held position. The multiplier is capped at 1.0, so it cannot increase configured base risk; hard PaperBroker exposure, daily-loss and drawdown limits remain authoritative.
+- The scan pipeline applies a deterministic per-market inverse-volatility risk budget and reduces the multiplier further when the candidate is highly correlated with an already-held position. The multiplier is capped at 1.0, so it cannot increase configured base risk; hard PaperBroker exposure, daily-loss and drawdown limits remain authoritative.
 - A separate 60-second paper position-supervision loop checks open positions against fresh one-minute candles, applies stop/target exits and tightens (never loosens) trailing stops. It skips stale quotes and persists closed trades/state. This loop runs only while the Render process is awake; it cannot overcome Free-plan suspension.
 - If the candidate lacks at least 60 completed return observations, its new-entry risk budget is zero. This is a conservative entry gate, not a liquidation signal.
-- `GET /api/brokers` reports the internal PaperBroker and the optional Alpaca Paper adapter. The Alpaca adapter is pinned to `paper-api.alpaca.markets`, requires a client order ID for idempotency, and is not wired into the live scan/submit path. No credentials are required to run QUANTFORGE; if Alpaca Paper credentials are supplied later, they are never returned by diagnostics. The adapter has no live endpoint and does not change the default internal simulator.
-- The current Render service remains on the Free plan. No code change can guarantee 24/7 execution while the hosting provider may sleep/restart the service; persistent cloud state helps recovery but does not keep a process running.
+- Render Free cannot guarantee 24/7 execution while the hosting provider may sleep/restart; persistent cloud state helps recovery but does not keep a process running.
