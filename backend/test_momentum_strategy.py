@@ -36,6 +36,6 @@ def test_momentum_signal_detects_aligned_downtrend():
 
 
 def test_momentum_signal_rejects_insufficient_history():
-    frame = _frame(np.linspace(100.0, 105.0, 40))
+    frame = _frame(np.linspace(100.0, 105.0, 60))
 
     assert momentum_signal(frame, "TEST/USD") is None
