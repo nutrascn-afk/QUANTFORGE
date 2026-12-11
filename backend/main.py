@@ -792,6 +792,12 @@ async def ai_committee(req:DecisionSupportRequest):
     try:
         result=await gemini_committee_review(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
         result["decision_intelligence"]=build_decision_intelligence(req.signals,req.context)
+        secondary=await advise(req.signals[0],req.context)
+        if secondary.get("provider")=="ollama":
+            result["secondary_analyst"]={"status":"complete","provider":"Ollama","report":secondary.get("summary"),"caution":secondary.get("caution")}
+            result["decision_intelligence"]["safety"]["independent_provider_count"]=2
+        else:
+            result["secondary_analyst"]={"status":"not_configured","provider":None,"required_setting":"OLLAMA_URL","note":"No independent second provider is configured; Gemini perspectives are not independent."}
         result["decision_recorded_at"]=datetime.now(timezone.utc).isoformat()
         store.log("ai_committee_review",result)
         return result
