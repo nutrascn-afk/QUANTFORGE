@@ -47,6 +47,44 @@ class PaperBroker:
             exit_fee=abs(exit_px*p.quantity)*self.fee
             total+=p.margin+gross-exit_fee
         return total
+    def valuation(self):
+        """Return a position-level valuation using the broker's canonical marks.
+
+        This deliberately does not fetch market data: valuation, /api/state and
+        Telegram status must describe one consistent accounting snapshot.
+        """
+        self._check_limits()
+        equity=self._equity()
+        positions=[]
+        for p in self.positions.values():
+            mark=float(self.marks.get(p.symbol,p.entry))
+            direction=1 if p.side=="long" else -1
+            exit_px=mark*(1-self.cost if p.side=="long" else 1+self.cost)
+            gross=(exit_px-p.entry)*p.quantity*direction
+            exit_fee=abs(exit_px*p.quantity)*self.fee
+            # Entry fees were already deducted from cash at fill time.
+            # Subtracting them here would double-count them in open P/L.
+            net=gross-exit_fee
+            positions.append({
+                "symbol":p.symbol,"side":p.side,"quantity":p.quantity,
+                "entry":p.entry,"mark_price":mark,
+                "unrealized_pnl":round(net,2),
+                "margin":round(p.margin,2),
+                "mark_source":"paper_broker_last_mark",
+            })
+        total_pnl=equity-self.initial_balance
+        return {
+            "cash":round(self.cash,2),"equity":round(equity,2),
+            "initial_balance":self.initial_balance,
+            "total_pnl":round(total_pnl,2),
+            "total_return_pct":round(total_pnl/max(self.initial_balance,1)*100,4),
+            "unrealized_pnl":round(sum(p["unrealized_pnl"] for p in positions),2),
+            "open_positions":positions,
+            "paused":self.paused,"lock_reason":self.lock_reason,
+            "drawdown":round(max(0,(self.peak_equity-equity)/max(self.peak_equity,1)),4),
+            "as_of":datetime.now(timezone.utc).isoformat(),
+        }
+
     def state(self,marks=None):
         self._check_limits(); equity=self._equity(marks); self.peak_equity=max(self.peak_equity,equity)
         return {"cash":round(self.cash,2),"equity":round(equity,2),"initial_balance":self.initial_balance,
