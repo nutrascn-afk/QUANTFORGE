@@ -62,7 +62,9 @@ class PaperBroker:
             exit_px=mark*(1-self.cost if p.side=="long" else 1+self.cost)
             gross=(exit_px-p.entry)*p.quantity*direction
             exit_fee=abs(exit_px*p.quantity)*self.fee
-            net=gross-p.entry_fee-exit_fee
+            # Entry fees were already deducted from cash at fill time.
+            # Subtracting them here would double-count them in open P/L.
+            net=gross-exit_fee
             positions.append({
                 "symbol":p.symbol,"side":p.side,"quantity":p.quantity,
                 "entry":p.entry,"mark_price":mark,
