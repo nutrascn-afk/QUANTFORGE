@@ -185,3 +185,187 @@ def evaluate_committee_history(events: list[dict]) -> dict:
         },
         "policy": "No automatic strategy promotion; AI outputs remain advisory and paper-only.",
     }
+
+
+_TIMEFRAME_SECONDS = {
+    "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
+    "1h": 3600, "4h": 14400, "1d": 86400,
+}
+
+
+def _event_payload(event: dict) -> dict:
+    payload = event.get("payload") or {}
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def record_and_resolve_forecasts(store, symbol: str, market: str, timeframe: str,
+                                 data_as_of: str, close_price: float,
+                                 forecast: dict) -> dict:
+    """Persist each completed-bar forecast once and resolve it after its horizon."""
+    from datetime import datetime
+
+    try:
+        current_ts = datetime.fromisoformat(str(data_as_of).replace("Z", "+00:00"))
+        price = float(close_price)
+    except (TypeError, ValueError):
+        return {"recorded": False, "resolved": 0, "reason": "invalid_timestamp_or_price"}
+    if not math.isfinite(price) or price <= 0:
+        return {"recorded": False, "resolved": 0, "reason": "invalid_price"}
+
+    recent = store.recent(5000)
+    existing = set()
+    resolved_ids = set()
+    pending = []
+    for event in recent:
+        payload = _event_payload(event)
+        if event.get("kind") == "predictive_forecast":
+            key = (payload.get("symbol"), payload.get("timeframe"), payload.get("data_as_of"))
+            existing.add(key)
+            pending.append((event.get("id"), payload))
+        elif event.get("kind") == "predictive_forecast_resolved":
+            resolved_ids.add(payload.get("forecast_event_id"))
+
+    recorded = False
+    if isinstance(forecast, dict) and forecast.get("status") == "complete":
+        probability = _number(forecast.get("probability_up"), -1)
+        horizon = int(max(1, _number(forecast.get("horizon_bars"), 5)))
+        key = (symbol, timeframe, str(data_as_of))
+        if 0 <= probability <= 1 and key not in existing:
+            store.log("predictive_forecast", {
+                "symbol": symbol, "market": market, "timeframe": timeframe,
+                "data_as_of": str(data_as_of), "price": price,
+                "probability_up": probability, "horizon_bars": horizon,
+                "model_direction": forecast.get("model_direction"),
+                "calibration_status": forecast.get("calibration_status"),
+                "out_of_sample_accuracy": forecast.get("out_of_sample_accuracy"),
+                "out_of_sample_brier": forecast.get("out_of_sample_brier"),
+                "expected_calibration_error": forecast.get("expected_calibration_error"),
+            })
+            recorded = True
+
+    resolved = 0
+    seconds = _TIMEFRAME_SECONDS.get(timeframe)
+    if seconds:
+        for event_id, payload in pending:
+            if event_id in resolved_ids or payload.get("symbol") != symbol or payload.get("timeframe") != timeframe:
+                continue
+            try:
+                issued = datetime.fromisoformat(str(payload["data_as_of"]).replace("Z", "+00:00"))
+                horizon = int(payload.get("horizon_bars", 5))
+                due = issued.timestamp() + horizon * seconds
+                if current_ts.timestamp() < due:
+                    continue
+                initial = float(payload["price"])
+                probability = float(payload["probability_up"])
+                if initial <= 0 or not (0 <= probability <= 1):
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            actual_up = price > initial
+            store.log("predictive_forecast_resolved", {
+                "forecast_event_id": event_id, "symbol": symbol,
+                "market": payload.get("market"), "timeframe": timeframe,
+                "issued_at": payload.get("data_as_of"), "resolved_at": str(data_as_of),
+                "horizon_bars": horizon, "entry_price": initial, "exit_price": price,
+                "probability_up": probability, "actual_up": actual_up,
+                "brier_score": (probability - float(actual_up)) ** 2,
+                "correct_direction": (probability >= .5) == actual_up,
+            })
+            resolved += 1
+    return {"recorded": recorded, "resolved": resolved, "status": "ok"}
+
+
+def evaluate_forecast_history(events: list[dict]) -> dict:
+    """Evaluate prospective, horizon-resolved forecasts; never substitute training scores."""
+    resolved = []
+    for event in events or []:
+        if event.get("kind") == "predictive_forecast_resolved":
+            payload = _event_payload(event)
+            if 0 <= _number(payload.get("probability_up"), -1) <= 1 and isinstance(payload.get("actual_up"), bool):
+                resolved.append(payload)
+    count = len(resolved)
+    if not count:
+        return {
+            "status": "collecting_outcomes", "resolved_forecasts": 0,
+            "accuracy": None, "brier_score": None, "expected_calibration_error": None,
+            "note": "No hay previsiones prospectivas resueltas todavía. Las métricas OOS del modelo no sustituyen esta evaluación en producción.",
+        }
+    probabilities = [_number(x.get("probability_up")) for x in resolved]
+    outcomes = [float(x["actual_up"]) for x in resolved]
+    brier = sum((p-y)**2 for p,y in zip(probabilities,outcomes))/count
+    accuracy = sum((p >= .5) == bool(y) for p,y in zip(probabilities,outcomes))/count
+    bins = []
+    for lower in (0.0, .2, .4, .6, .8):
+        upper = lower + .2
+        indexes = [i for i,p in enumerate(probabilities) if lower <= p < upper or (upper == 1 and p == 1)]
+        if indexes:
+            mean_p = sum(probabilities[i] for i in indexes)/len(indexes)
+            observed = sum(outcomes[i] for i in indexes)/len(indexes)
+            bins.append({"lower":lower,"upper":upper,"samples":len(indexes),
+                         "mean_probability":round(mean_p,4),"observed_frequency":round(observed,4)})
+    ece = sum(b["samples"]*abs(b["mean_probability"]-b["observed_frequency"]) for b in bins)/count
+    by_market = {}
+    for item in resolved:
+        key = item.get("market") or "unknown"
+        group = by_market.setdefault(key, {"count":0,"correct":0,"brier_sum":0.0})
+        group["count"] += 1
+        group["correct"] += int(bool(item.get("correct_direction")))
+        group["brier_sum"] += _number(item.get("brier_score"))
+    for group in by_market.values():
+        group["accuracy"] = round(group["correct"]/group["count"],4)
+        group["brier_score"] = round(group["brier_sum"]/group["count"],4)
+        del group["correct"], group["brier_sum"]
+    return {
+        "status": "provisional" if count < 100 else "measured",
+        "resolved_forecasts": count, "accuracy": round(accuracy,4),
+        "brier_score": round(brier,4), "expected_calibration_error": round(ece,4),
+        "calibration_bins": bins, "by_market": by_market,
+        "warning": "La precisión y calibración son retrospectivas sobre previsiones paper resueltas; muestras pequeñas no son concluyentes.",
+    }
+
+
+def aggregate_committee_reviews(reviews: list[dict]) -> dict:
+    """Aggregate explicit reviewer verdicts conservatively; disagreement never means approval."""
+    import re
+    votes = []
+    for review in reviews or []:
+        if review.get("status") != "complete":
+            continue
+        report = str(review.get("report", ""))
+        verdict = None
+        try:
+            parsed = json.loads(report)
+            if isinstance(parsed, dict):
+                candidate = str(parsed.get("verdict", "")).strip().lower()
+                if candidate in {"review_only", "reject_for_review", "insufficient_data"}:
+                    verdict = candidate
+        except (TypeError, ValueError):
+            pass
+        if verdict is None:
+            match = re.search(r"\\b(reject_for_review|insufficient_data|review_only)\\b", report.lower())
+            verdict = match.group(1) if match else "insufficient_data"
+        votes.append({"role": review.get("role", "unknown"), "verdict": verdict})
+    values = {item["verdict"] for item in votes}
+    conflicts = len(values) > 1
+    if "reject_for_review" in values:
+        consensus = "reject_for_review"
+    elif values == {"insufficient_data"}:
+        consensus = "insufficient_data"
+    elif conflicts:
+        consensus = "mixed_review_required"
+    elif values == {"review_only"}:
+        consensus = "review_only"
+    else:
+        consensus = "human_review_required"
+    return {
+        "consensus": consensus, "member_verdicts": votes,
+        "contradictions": ([{"type":"committee_verdict_disagreement","severity":"high" if "reject_for_review" in values else "medium",
+                             "votes":votes,"note":"Los revisores discrepan; no se interpreta como aprobación."}] if conflicts else []),
+        "completed_reviews": len(votes), "committee_size": len(reviews or []),
+        "advisory_only": True,
+    }
