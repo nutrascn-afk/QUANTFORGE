@@ -17,6 +17,7 @@ from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
+from .ai_intelligence import build_decision_intelligence,evaluate_committee_history
 from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
@@ -790,11 +791,39 @@ async def ai_committee(req:DecisionSupportRequest):
         raise HTTPException(400,"At least one candidate signal is required.")
     try:
         result=await gemini_committee_review(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
+        result["decision_intelligence"]=build_decision_intelligence(req.signals,req.context)
+        result["decision_recorded_at"]=datetime.now(timezone.utc).isoformat()
         store.log("ai_committee_review",result)
         return result
     except Exception as exc:
         store.log("ai_committee_review_error",{"error":str(exc)})
         raise HTTPException(502,"Gemini committee review failed. Check service logs and API quota.")
+
+@app.get("/api/ai/memory")
+def ai_decision_memory(limit:int=Query(default=50,ge=1,le=200)):
+    """Read-only decision memory: recent committee reviews and advisory analyses."""
+    rows=store.recent(1000)
+    selected=[]
+    for event in rows:
+        if event.get("kind") not in {"ai_committee_review","ai_decision_support","ai_daily_review"}:
+            continue
+        payload=event.get("payload") or {}
+        if isinstance(payload,str):
+            try:
+                import json
+                payload=json.loads(payload)
+            except (TypeError,ValueError):
+                payload={"unavailable":"Stored payload could not be decoded."}
+        selected.append({"ts":event.get("ts"),"kind":event.get("kind"),"payload":payload})
+        if len(selected)>=limit:break
+    return {"count":len(selected),"decisions":selected,
+            "note":"Historical advisory records only; memory does not alter signals or risk limits."}
+
+
+@app.get("/api/ai/evaluation")
+def ai_committee_evaluation():
+    """Operational evaluation; predictive accuracy is withheld until outcomes are resolved."""
+    return evaluate_committee_history(store.recent(1000))
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
