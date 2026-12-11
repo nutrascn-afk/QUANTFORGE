@@ -163,3 +163,14 @@ This combined release candidate is maintained as a single paper-only deployment 
 - The authenticated `GET /api/data/providers` endpoint reports configured provider names without exposing credentials. Candle responses include the provider used. The system continues to block entries on stale or invalid data.
 - A GitHub Actions scheduled health check pings the public Render health endpoint every five minutes to reduce Free-instance sleep. GitHub scheduling can be delayed, and this does not guarantee 24/7 availability or override Render workspace hour limits.
 - Telegram notifications and controls use a secure webhook registered automatically at application startup when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are configured in Render. The webhook validates Telegram's secret-token header and accepts commands only from the configured chat: `/status`, `/positions`, `/pause`, and `/resume`. Pause/resume controls affect paper scanning only; existing paper-position risk supervision remains active, and risk locks cannot be bypassed. The webhook secret is stored separately as `TELEGRAM_WEBHOOK_SECRET` in Render and is never exposed by the API. Render Free may sleep or restart, so Telegram responsiveness is limited by service availability. Never commit bot credentials.
+
+
+## Phase 1 — AI decision intelligence
+
+- `POST /api/ai/committee` runs three bounded Gemini perspectives (quant strategist, skeptical challenger and risk officer), aggregates structured verdicts, and explicitly flags disagreement. The three roles share the same Gemini provider/model; they are not independent providers.
+- An optional independent Ollama second opinion is enabled by setting `OLLAMA_URL` in Render. `OLLAMA_MODEL` is optional and defaults to `qwen2.5:3b`. The API reports it as a second provider only after a successful Ollama response; local fallback text is never counted as an independent analyst.
+- `GET /api/ai/providers` reports provider configuration without exposing endpoint URLs or credentials.
+- `GET /api/ai/memory` returns recent historical AI decision records. These records are advisory and do not alter signals or risk limits.
+- `GET /api/ai/evaluation` reports committee completion and prospective forecast performance (directional accuracy, Brier score and calibration error). Each calibrated forecast is recorded once per completed candle and resolved against the exact future completed candle at its forecast horizon. Metrics remain provisional until enough paper outcomes accumulate.
+- AI confidence is discounted for missing calibration evidence, small holdout samples, high calibration error and model drift. Signal/forecast conflicts and committee disagreements are surfaced explicitly; conflicting candidates are not labelled as opportunities.
+- No AI component can override PaperBroker controls, promote strategies automatically, or execute live orders. All recommendations remain paper-only and require human review.
