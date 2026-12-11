@@ -40,8 +40,34 @@ def mean_reversion_signal(frame,symbol):
     else:return None
     return Signal(symbol,side,px,stop,target,.6,"MEAN_REVERSION_BB_RSI","Bollinger extension with RSI extreme; target is the middle band.")
 
+def momentum_signal(frame,symbol,lookback=20,threshold=0.025):
+    """Cost-aware paper candidate for persistent directional momentum."""
+    data=validate_ohlcv(frame).iloc[:-1]
+    if len(data)<max(60,lookback+2):return None
+    fast,slow=ema(data.close,20),ema(data.close,50)
+    mom=rsi(data.close);vol=atr(data)
+    px=float(data.close.iloc[-1]);reference=float(data.close.iloc[-lookback-1])
+    if reference<=0 or pd.isna(fast.iloc[-1]) or pd.isna(slow.iloc[-1]) or pd.isna(mom.iloc[-1]):
+        return None
+    change=px/reference-1
+    distance=float(vol.iloc[-1])
+    if distance<=0:return None
+    if px>float(fast.iloc[-1])>float(slow.iloc[-1]) and change>=threshold and mom.iloc[-1]>=50:
+        side="long"
+    elif px<float(fast.iloc[-1])<float(slow.iloc[-1]) and change<=-threshold and mom.iloc[-1]<=50:
+        side="short"
+    else:
+        return None
+    stop_distance=2*distance
+    return Signal(symbol,side,px,
+        px-stop_distance if side=="long" else px+stop_distance,
+        px+3*stop_distance if side=="long" else px-3*stop_distance,
+        .62,"MOMENTUM_ROC_EMA",
+        f"{lookback}-bar momentum {change:.2%} with EMA20/50 alignment and RSI confirmation.")
+
+
 def generate_all_signals(frame,symbol):
-    signals=[trend_signal(frame,symbol),breakout_signal(frame,symbol),mean_reversion_signal(frame,symbol)]
+    signals=[trend_signal(frame,symbol),breakout_signal(frame,symbol),mean_reversion_signal(frame,symbol),momentum_signal(frame,symbol)]
     return [s for s in signals if s is not None]
 
 
@@ -52,7 +78,7 @@ def route_signals(signals, regime="unknown", volatility_regime="stable"):
     if regime=="sideways":
         preferred=[s for s in signals if s.strategy=="MEAN_REVERSION_BB_RSI"]
     elif regime=="bullish":
-        preferred=[s for s in signals if s.side=="long" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT"}]
+        preferred=[s for s in signals if s.side=="long" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT","MOMENTUM_ROC_EMA"}]
     elif regime=="bearish":
         preferred=[s for s in signals if s.side=="short" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT"}]
     else:
