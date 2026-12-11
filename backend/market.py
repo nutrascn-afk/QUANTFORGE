@@ -19,19 +19,54 @@ def _yahoo_interval(timeframe):
 
 
 class MarketData:
-    """Read-only public market data with validated OHLCV and provider fallback."""
-    def _finalize(self, frame, timeframe, limit, resample_4h=False):
+    """Read-only market data with explicit primary/fallback provider telemetry."""
+    def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown"):
         frame = frame.copy()
         frame.index = pd.to_datetime(frame.index, utc=True)
         if resample_4h:
             frame = _resample_ohlcv(frame, timeframe)
-        return validate_ohlcv(frame).tail(limit)
+        result = validate_ohlcv(frame).tail(limit)
+        result.attrs["provider"] = provider
+        return result
+
+    @staticmethod
+    def _twelve_data_key():
+        return os.getenv("TWELVE_DATA_API_KEY", "").strip()
+
+    def _twelve_data(self, symbol, timeframe, limit):
+        from .twelvedata import fetch_candles
+        frame = fetch_candles(symbol, timeframe, limit, self._twelve_data_key())
+        return self._finalize(frame, timeframe, limit, provider="Twelve Data")
+
+    def providers_status(self):
+        exchange_id = os.getenv("CRYPTO_EXCHANGE", "kraken").lower()
+        return {
+            "crypto": {
+                "primary": f"CCXT/{exchange_id}",
+                "fallbacks": ["Yahoo Finance", "Twelve Data"],
+                "twelve_data_configured": bool(self._twelve_data_key()),
+                "execution": "read-only public market data",
+            },
+            "traditional_markets": {
+                "primary": "Yahoo Finance",
+                "fallback": "Twelve Data",
+                "fallback_configured": bool(self._twelve_data_key()),
+                "markets": ["stock", "etf", "forex", "commodity", "index"],
+            },
+            "order_book": {
+                "provider": f"CCXT/{exchange_id}",
+                "coverage": "supported crypto pairs only",
+                "credentials_required": False,
+            },
+            "warning": "Provider availability, symbol coverage, delays and quotas vary. Entries are blocked when validated candles are stale.",
+        }
 
     def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
         if not 60 <= limit <= 2000:
             raise ValueError("limit must be between 60 and 2000.")
         if market == "crypto":
             exchange_id = os.getenv("CRYPTO_EXCHANGE", "kraken").lower()
+            primary_error = None
             try:
                 import ccxt
                 exchange_type = getattr(ccxt, exchange_id, None)
@@ -39,14 +74,15 @@ class MarketData:
                     raise ValueError(f"Unsupported CCXT exchange: {exchange_id}")
                 ex = exchange_type({"enableRateLimit": True, "timeout": 15000})
                 rows = ex.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
-                if rows:
-                    df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
-                    df["timestamp"] = pd.to_datetime(df.timestamp, unit="ms", utc=True)
-                    return self._finalize(df.set_index("timestamp"), timeframe, limit)
-                raise ValueError("Crypto exchange returned no candles.")
-            except Exception as primary_error:
-                if not symbol.endswith("/USD"):
-                    raise RuntimeError(f"{exchange_id} market data unavailable: {primary_error}") from primary_error
+                if not rows:
+                    raise ValueError("Crypto exchange returned no candles.")
+                df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
+                df["timestamp"] = pd.to_datetime(df.timestamp, unit="ms", utc=True)
+                return self._finalize(df.set_index("timestamp"), timeframe, limit, provider=f"CCXT/{exchange_id}")
+            except Exception as exc:
+                primary_error = exc
+            yahoo_error = None
+            if symbol.endswith("/USD"):
                 try:
                     import yfinance as yf
                     interval = _yahoo_interval(timeframe)
@@ -57,28 +93,61 @@ class MarketData:
                         "60d" if interval in {"5m", "15m", "30m", "60m"} else "max")
                     df = yf.Ticker(f"{base}-USD").history(period=period, interval=interval, auto_adjust=False)
                     if df.empty:
-                        raise ValueError("Secondary Yahoo Finance feed returned no candles.")
+                        raise ValueError("Yahoo Finance returned no candles.")
                     df = df.rename(columns={col: str(col).lower().replace(" ", "_") for col in df.columns})
-                    return self._finalize(df[["open", "high", "low", "close", "volume"]], timeframe, limit, resample_4h=True)
+                    return self._finalize(df[["open", "high", "low", "close", "volume"]],
+                                          timeframe, limit, resample_4h=True, provider="Yahoo Finance")
+                except Exception as exc:
+                    yahoo_error = exc
+            if self._twelve_data_key():
+                try:
+                    return self._twelve_data(symbol, timeframe, limit)
                 except Exception as fallback_error:
                     raise RuntimeError(
-                        f"Both {exchange_id} and Yahoo Finance failed: {primary_error}; {fallback_error}"
+                        f"Crypto providers failed: CCXT ({primary_error}); Yahoo ({yahoo_error}); "
+                        f"Twelve Data ({fallback_error})"
                     ) from fallback_error
+            raise RuntimeError(
+                f"CCXT/{exchange_id} failed: {primary_error}; Yahoo fallback: "
+                f"{yahoo_error or 'not applicable'}; Twelve Data fallback is not configured."
+            ) from primary_error
+
         if market in {"stock", "forex", "commodity", "index", "etf"}:
-            import yfinance as yf
-            interval = _yahoo_interval(timeframe)
-            if interval is None:
-                raise ValueError(f"Yahoo Finance does not support timeframe {timeframe}.")
-            period = "7d" if interval == "1m" else (
-                "60d" if interval in {"5m", "15m", "30m", "60m"} else "max")
-            df = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
-            if df.empty:
-                raise ValueError(f"Yahoo Finance returned no candles for {symbol}.")
-            df = df.rename(columns={col: str(col).lower().replace(" ", "_") for col in df.columns})
-            required = ["open", "high", "low", "close", "volume"]
-            if not set(required).issubset(df.columns):
-                raise ValueError("Yahoo Finance response is missing OHLCV columns.")
-            return self._finalize(df[required], timeframe, limit, resample_4h=True)
+            primary_error = None
+            try:
+                import yfinance as yf
+                interval = _yahoo_interval(timeframe)
+                if interval is None:
+                    raise ValueError(f"Yahoo Finance does not support timeframe {timeframe}.")
+                period = "7d" if interval == "1m" else (
+                    "60d" if interval in {"5m", "15m", "30m", "60m"} else "max")
+                df = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
+                if df.empty:
+                    raise ValueError(f"Yahoo Finance returned no candles for {symbol}.")
+                df = df.rename(columns={col: str(col).lower().replace(" ", "_") for col in df.columns})
+                required = ["open", "high", "low", "close", "volume"]
+                if not set(required).issubset(df.columns):
+                    raise ValueError("Yahoo Finance response is missing OHLCV columns.")
+                return self._finalize(df[required], timeframe, limit, resample_4h=True,
+                                      provider="Yahoo Finance")
+            except Exception as exc:
+                primary_error = exc
+            if self._twelve_data_key():
+                try:
+                    fallback_symbol = symbol
+                    if market == "forex" and symbol.endswith("=X") and len(symbol[:-2]) == 6:
+                        pair = symbol[:-2]
+                        fallback_symbol = f"{pair[:3]}/{pair[3:]}"
+                    return self._twelve_data(fallback_symbol, timeframe, limit)
+                except Exception as fallback_error:
+                    raise RuntimeError(
+                        f"Yahoo Finance failed for {symbol}: {primary_error}; "
+                        f"Twelve Data fallback failed: {fallback_error}"
+                    ) from fallback_error
+            raise RuntimeError(
+                f"Yahoo Finance failed for {symbol}: {primary_error}; "
+                "Twelve Data fallback is not configured."
+            ) from primary_error
         raise ValueError("market must be crypto, stock, forex, commodity, index, or etf.")
 
     def order_book(self, symbol, market="crypto", limit=20):
