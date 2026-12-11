@@ -22,7 +22,7 @@ from .backtest import run_backtest
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
-from .telegram import notify
+from .telegram import notify, configure_webhook, verify_webhook_secret
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
@@ -339,6 +339,12 @@ async def lifespan(app):
             restore_errors.append(f"Paper state restore failed: {exc}")
         if restore_errors:
             cloud_store.last_error="; ".join(restore_errors)
+    if os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"):
+        try:
+            webhook_status = await asyncio.to_thread(configure_webhook)
+            store.log("telegram_webhook_configured", webhook_status)
+        except Exception as exc:
+            store.log("telegram_webhook_error", {"error_type": type(exc).__name__})
     event=store.last_event("auto_scan_cycle")
     if event:
         try:
@@ -363,7 +369,7 @@ app=FastAPI(title="QUANTFORGE",version="1.2.0",lifespan=lifespan)
 app.add_middleware(CORSMiddleware,allow_origins=list(settings.cors_origins),allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Content-Type","Authorization"])
 @app.middleware("http")
 async def protect_api(request:Request,call_next):
- if request.url.path.startswith("/api/") and request.url.path not in {"/api/health","/api/market"} and request.method!="OPTIONS":
+ if request.url.path.startswith("/api/") and request.url.path not in {"/api/health","/api/market","/api/telegram/webhook"} and request.method!="OPTIONS":
   expected=settings.api_access_token
   supplied=request.headers.get("authorization","")
   if expected and not hmac.compare_digest(supplied,"Bearer "+expected):
@@ -399,6 +405,55 @@ class ExecutionReplayRequest(ExecutionSimulationRequest):
 def home():
  p=static_dir/"index.html"
  return p.read_text(encoding="utf-8") if p.exists() else "<h1>QUANTFORGE API</h1>"
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(request: Request):
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not verify_webhook_secret(supplied):
+        raise HTTPException(403, "Invalid Telegram webhook secret.")
+    update = await request.json()
+    message = update.get("message") or update.get("edited_message") or {}
+    chat_id = str((message.get("chat") or {}).get("id", ""))
+    if not chat_id or chat_id != os.getenv("TELEGRAM_CHAT_ID", ""):
+        return {"ok": True, "ignored": True}
+    command_text = str(message.get("text", "")).strip()
+    if not command_text:
+        return {"ok": True, "ignored": True}
+    command = command_text.split()[0].split("@")[0].lower()
+    if command == "/status":
+        with broker_lock:
+            current = broker.state()
+        reply = (f"QUANTFORGE PAPER\nEquity: {current.get('equity')}\n"
+                 f"Cash: {current.get('cash')}\nPositions: {len(current.get('open_positions', []))}\n"
+                 f"Risk lock: {current.get('lock_reason') or 'none'}\n"
+                 f"Scanner paused: {current.get('paused', False)}")
+    elif command == "/positions":
+        with broker_lock:
+            positions = broker.state().get("open_positions", [])
+        reply = "Open paper positions:\n" + (str(positions)[:3500] if positions else "None")
+    elif command == "/pause":
+        with broker_lock:
+            broker.paused = True
+        store.log("control", {"paused": True, "source": "telegram"})
+        persist_broker_state()
+        reply = "New paper entries paused. Market scans and open-position risk supervision continue."
+    elif command == "/resume":
+        with broker_lock:
+            if broker.lock_reason:
+                reply = f"Cannot resume: risk lock remains active ({broker.lock_reason})."
+            else:
+                broker.paused = False
+                reply = "New paper entries resumed."
+        store.log("control", {"paused": broker.paused, "source": "telegram"})
+        persist_broker_state()
+    else:
+        reply = "Commands: /status /positions /pause /resume /help"
+    try:
+        await asyncio.to_thread(notify, reply)
+    except Exception as exc:
+        store.log("telegram_reply_error", {"error_type": type(exc).__name__})
+    return {"ok": True}
+
 
 @app.get("/api/health")
 def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
