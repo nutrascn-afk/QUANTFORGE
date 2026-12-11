@@ -810,6 +810,21 @@ async def ai_committee(req:DecisionSupportRequest):
         store.log("ai_committee_review_error",{"error":str(exc)})
         raise HTTPException(502,"Gemini committee review failed. Check service logs and API quota.")
 
+@app.get("/api/ai/providers")
+def ai_provider_status():
+    ollama_configured=bool(os.getenv("OLLAMA_URL","").strip())
+    return {
+        "gemini":{"configured":bool(settings.gemini_api_keys),"configured_keys":len(settings.gemini_api_keys),
+                 "model":settings.gemini_model,"perspectives":3},
+        "ollama":{"configured":ollama_configured,
+                  "model":os.getenv("OLLAMA_MODEL","qwen2.5:3b") if ollama_configured else None,
+                  "independent_provider":True,
+                  "required_setting":None if ollama_configured else "OLLAMA_URL"},
+        "committee_note":"Three Gemini roles share one provider; Ollama counts as a second independent provider only after a successful response.",
+        "safety":"advisory-only; paper-only; no risk override or live order execution",
+    }
+
+
 @app.get("/api/ai/memory")
 def ai_decision_memory(limit:int=Query(default=50,ge=1,le=200)):
     """Read-only decision memory: recent committee reviews and advisory analyses."""
