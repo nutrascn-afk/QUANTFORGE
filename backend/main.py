@@ -32,8 +32,6 @@ from .execution_sim import simulate_execution
 from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
-from .broker_adapters import AlpacaPaperAdapter
-
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
 store=Store(settings.database_path);store.set_cloud(cloud_store);market_data=MarketData();pipeline=AgentPipeline()
@@ -557,7 +555,7 @@ def operations_status():
                 "age_seconds":market_data_freshness(item.get("data_as_of"),item.get("timeframe"))["age_seconds"]}
                 for item in research_items]},
         "agents":{"total":len(agents),"executed":sum(1 for a in agents if a.get("last_run")),"degraded":sum(1 for a in agents if a.get("status")=="degraded")},
-        "persistence":cloud_store.status(),"brokers":broker_adapter_status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
+        "persistence":cloud_store.status(),"gemini":{"configured_keys":len(settings.gemini_api_keys),"model":settings.gemini_model},
         "macro":{"status":macro_context_cache.get("status"),"fetched_at":macro_context_cache.get("fetched_at"),
                  "indicator_count":len(macro_context_cache.get("indicators",[]))},
         "recent_errors":errors[:20],
