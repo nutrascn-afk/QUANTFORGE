@@ -347,7 +347,7 @@ def aggregate_committee_reviews(reviews: list[dict]) -> dict:
         except (TypeError, ValueError):
             pass
         if verdict is None:
-            match = re.search(r"\\b(reject_for_review|insufficient_data|review_only)\\b", report.lower())
+            match = re.search(r"\b(reject_for_review|insufficient_data|review_only)\b", report.lower())
             verdict = match.group(1) if match else "insufficient_data"
         votes.append({"role": review.get("role", "unknown"), "verdict": verdict})
     values = {item["verdict"] for item in votes}
