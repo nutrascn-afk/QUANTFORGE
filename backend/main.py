@@ -17,7 +17,8 @@ from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
-from .ai_intelligence import build_decision_intelligence,evaluate_committee_history
+from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
+    record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
 from .backtest import run_backtest
 from .news import headlines
@@ -794,16 +795,35 @@ async def ai_committee(req:DecisionSupportRequest):
         result["decision_intelligence"]=build_decision_intelligence(req.signals,req.context)
         secondary=await advise(req.signals[0],req.context)
         if secondary.get("provider")=="ollama":
-            result["secondary_analyst"]={"status":"complete","provider":"Ollama","report":secondary.get("summary"),"caution":secondary.get("caution")}
+            result["secondary_analyst"]={"status":"complete","provider":"Ollama","model":secondary.get("model"),
+                "report":secondary.get("summary"),"caution":secondary.get("caution")}
             result["decision_intelligence"]["safety"]["independent_provider_count"]=2
         else:
-            result["secondary_analyst"]={"status":"not_configured","provider":None,"required_setting":"OLLAMA_URL","note":"No independent second provider is configured; Gemini perspectives are not independent."}
+            result["secondary_analyst"]={"status":"error" if secondary.get("fallback_reason") else "not_configured",
+                "provider":"Ollama" if secondary.get("fallback_reason") else None,
+                "required_setting":"OLLAMA_URL","error":secondary.get("fallback_reason"),
+                "note":"Gemini perspectives are not independent. Configure and verify a separate Ollama provider for a second opinion."}
         result["decision_recorded_at"]=datetime.now(timezone.utc).isoformat()
         store.log("ai_committee_review",result)
         return result
     except Exception as exc:
         store.log("ai_committee_review_error",{"error":str(exc)})
         raise HTTPException(502,"Gemini committee review failed. Check service logs and API quota.")
+
+@app.get("/api/ai/providers")
+def ai_provider_status():
+    ollama_configured=bool(os.getenv("OLLAMA_URL","").strip())
+    return {
+        "gemini":{"configured":bool(settings.gemini_api_keys),"configured_keys":len(settings.gemini_api_keys),
+                 "model":settings.gemini_model,"perspectives":3},
+        "ollama":{"configured":ollama_configured,
+                  "model":os.getenv("OLLAMA_MODEL","qwen2.5:3b") if ollama_configured else None,
+                  "independent_provider":True,
+                  "required_setting":None if ollama_configured else "OLLAMA_URL"},
+        "committee_note":"Three Gemini roles share one provider; Ollama counts as a second independent provider only after a successful response.",
+        "safety":"advisory-only; paper-only; no risk override or live order execution",
+    }
+
 
 @app.get("/api/ai/memory")
 def ai_decision_memory(limit:int=Query(default=50,ge=1,le=200)):
@@ -829,7 +849,10 @@ def ai_decision_memory(limit:int=Query(default=50,ge=1,le=200)):
 @app.get("/api/ai/evaluation")
 def ai_committee_evaluation():
     """Operational evaluation; predictive accuracy is withheld until outcomes are resolved."""
-    return evaluate_committee_history(store.recent(1000))
+    events=store.recent(2000)
+    return {"committee":evaluate_committee_history(events),
+            "prospective_forecasts":evaluate_forecast_history(events),
+            "note":"La evaluación de previsiones usa resultados paper resueltos tras el horizonte; las métricas históricas de entrenamiento se muestran por separado."}
 
 @app.post("/api/ai/decision-support")
 async def ai_decision_support(req:DecisionSupportRequest):
@@ -947,6 +970,15 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
        fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps,
        order_book=order_book,macro_context=dict(macro_context_cache))
    with research_lock:
+    predictive=analysis.get("specialists",{}).get("predictive_model",{})
+    completed_history=[
+        {"ts":idx.isoformat() if hasattr(idx,"isoformat") else str(idx),"close":float(row.close)}
+        for idx,row in frame.iloc[:-1].iterrows()
+    ]
+    forecast_audit=record_and_resolve_forecasts(
+        store,symbol,market,timeframe,data_as_of.isoformat(),
+        float(frame.close.iloc[-2]),predictive,completed_history)
+    analysis["forecast_audit"]=forecast_audit
     for stage in analysis.get("pipeline",[]):
      if stage["agent"]=="order_flow" and stage.get("status")!="complete":
       previous=agent_last_runs.get("order_flow")
