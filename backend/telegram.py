@@ -5,6 +5,9 @@ import httpx
 
 
 def webhook_secret(token=None):
+    configured = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if token is None and configured:
+        return configured
     value = token if token is not None else os.getenv("TELEGRAM_BOT_TOKEN", "")
     return hashlib.sha256(value.encode("utf-8")).hexdigest() if value else ""
 
@@ -25,7 +28,7 @@ def configure_webhook():
     url = base_url.rstrip("/") + "/api/telegram/webhook"
     payload = {
         "url": url,
-        "secret_token": webhook_secret(token),
+        "secret_token": webhook_secret(),
         "allowed_updates": ["message"],
         "drop_pending_updates": False,
     }

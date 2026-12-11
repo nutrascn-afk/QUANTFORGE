@@ -436,14 +436,14 @@ async def telegram_webhook(request: Request):
             broker.paused = True
         store.log("control", {"paused": True, "source": "telegram"})
         persist_broker_state()
-        reply = "Paper scanner paused. Open positions remain under risk supervision."
+        reply = "New paper entries paused. Market scans and open-position risk supervision continue."
     elif command == "/resume":
         with broker_lock:
             if broker.lock_reason:
                 reply = f"Cannot resume: risk lock remains active ({broker.lock_reason})."
             else:
                 broker.paused = False
-                reply = "Paper scanner resumed."
+                reply = "New paper entries resumed."
         store.log("control", {"paused": broker.paused, "source": "telegram"})
         persist_broker_state()
     else:
