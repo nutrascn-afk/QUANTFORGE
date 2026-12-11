@@ -956,9 +956,13 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
        order_book=order_book,macro_context=dict(macro_context_cache))
    with research_lock:
     predictive=analysis.get("specialists",{}).get("predictive_model",{})
+    completed_history=[
+        {"ts":idx.isoformat() if hasattr(idx,"isoformat") else str(idx),"close":float(row.close)}
+        for idx,row in frame.iloc[:-1].iterrows()
+    ]
     forecast_audit=record_and_resolve_forecasts(
         store,symbol,market,timeframe,data_as_of.isoformat(),
-        float(frame.close.iloc[-2]),predictive)
+        float(frame.close.iloc[-2]),predictive,completed_history)
     analysis["forecast_audit"]=forecast_audit
     for stage in analysis.get("pipeline",[]):
      if stage["agent"]=="order_flow" and stage.get("status")!="complete":
