@@ -40,7 +40,7 @@ class DecisionIntelligenceTests(unittest.TestCase):
             {"kind": "ai_committee_review", "payload": {"committee_size": 3, "completed_reviews": 2}}
         ])
         self.assertEqual(result["reviews_recorded"], 1)
-        self.assertEqual(result["predictive_accuracy"]["status"], "not_yet_measurable")
+        self.assertEqual(result["predictive_accuracy"]["status"], "collecting_outcomes")
 
 
 class MemoryStore:
