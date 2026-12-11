@@ -179,10 +179,7 @@ def evaluate_committee_history(events: list[dict]) -> dict:
         "perspective_completion_rate": round(completed / expected, 4) if expected else None,
         "failed_review_requests": errors,
         "latest_review": reviews[0] if reviews else None,
-        "predictive_accuracy": {
-            "status": "not_yet_measurable",
-            "reason": "Las revisiones aún no están enlazadas a resultados futuros resueltos por horizonte; no se atribuye precisión sin esa evaluación.",
-        },
+        "predictive_accuracy": evaluate_forecast_history(events),
         "policy": "No automatic strategy promotion; AI outputs remain advisory and paper-only.",
     }
 
