@@ -32,7 +32,6 @@ from .execution_sim import simulate_execution
 from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
-
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
 store=Store(settings.database_path);store.set_cloud(cloud_store);market_data=MarketData();pipeline=AgentPipeline()
@@ -46,6 +45,7 @@ latest_research_frames={}
 agent_last_runs={}
 last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
+last_position_supervision_cycle=None
 macro_context_cache={"status":"pending","indicators":[],"errors":[],"warning":"Waiting for first FRED refresh."}
 
 MAX_DATA_AGE_SECONDS = {
@@ -252,6 +252,71 @@ async def auto_scan_loop():
         elapsed=loop.time()-cycle_started
         await asyncio.sleep(max(1.0,settings.scan_interval_seconds-elapsed))
 
+
+def supervise_open_positions_once():
+    """Manage paper stops/targets on fresh one-minute bars, independent of the slower signal scan."""
+    global last_position_supervision_cycle
+    with broker_lock:
+        positions=list(broker.positions.values())
+    checked=stale=errors=closed_count=0
+    changed=False
+    for position in positions:
+        try:
+            frame=market_data.candles(position.symbol,market_for_symbol(position.symbol),"1m",100)
+            if frame is None or len(frame)<30:
+                errors+=1
+                continue
+            as_of=completed_bar_as_of(frame)
+            freshness=market_data_freshness(as_of,"1m")
+            if freshness["stale"]:
+                stale+=1
+                continue
+            completed=frame.iloc[:-1] if len(frame)>1 else frame
+            price=float(completed.close.iloc[-1])
+            volatility=float(atr(completed).iloc[-1])
+            with broker_lock:
+                current=broker.positions.get(position.symbol)
+                if current is None:
+                    continue
+                if volatility>0:
+                    direction=1 if current.side=="long" else -1
+                    favourable=(price-current.entry)*direction
+                    if favourable>=2*volatility:
+                        candidate=price-2*volatility if current.side=="long" else price+2*volatility
+                        tightened=broker.tighten_stop(position.symbol,candidate,price)
+                        changed=changed or bool(tightened.get("updated"))
+                result=broker.mark(position.symbol,price)
+                checked+=1
+            if result and result.get("closed"):
+                closed_count+=1
+                changed=True
+                store.log("trade",result)
+                try:
+                    notify(f"QUANTFORGE PAPER CLOSE: {position.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
+                except Exception as exc:
+                    store.log("telegram_error",{"symbol":position.symbol,"source":"position_supervision","error":str(exc)})
+        except Exception as exc:
+            errors+=1
+            store.log("position_supervision_error",{"symbol":position.symbol,"error":str(exc)})
+    if changed:
+        persist_broker_state()
+    summary={"ts":datetime.now(timezone.utc).isoformat(),"positions_seen":len(positions),
+             "checked":checked,"stale_data":stale,"errors":errors,"closed":closed_count,
+             "interval_seconds":60,"mode":"paper-only"}
+    last_position_supervision_cycle=summary
+    if positions or errors or stale:
+        store.log("position_supervision_cycle",summary)
+    return summary
+
+
+async def position_supervision_loop():
+    while True:
+        try:
+            await asyncio.to_thread(supervise_open_positions_once)
+        except Exception as exc:
+            store.log("position_supervision_loop_error",{"error":str(exc)})
+        await asyncio.sleep(60)
+
 @asynccontextmanager
 async def lifespan(app):
     if cloud_store.enabled:
@@ -283,7 +348,7 @@ async def lifespan(app):
             last_auto_scan_cycle={"ts":event.get("ts"),**payload}
         except (TypeError,ValueError):
             last_auto_scan_cycle=None
-    tasks=[asyncio.create_task(macro_refresh_loop())]
+    tasks=[asyncio.create_task(macro_refresh_loop()),asyncio.create_task(position_supervision_loop())]
     if settings.bot_autorun:tasks.append(asyncio.create_task(auto_scan_loop()))
     if settings.ai_daily_review_enabled and settings.gemini_api_keys:
         tasks.append(asyncio.create_task(daily_ai_review_loop()))
@@ -468,6 +533,7 @@ def operations_status():
         "paper_only":settings.paper_mode and not settings.live_trading_enabled,
         "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds,
         "last_scan_cycle":last_auto_scan_cycle,
+        "position_supervision":last_position_supervision_cycle,
         "scan_age_seconds":max(0.0,(datetime.now(timezone.utc)-datetime.fromisoformat(last_auto_scan_cycle["ts"].replace("Z","+00:00"))).total_seconds()) if last_auto_scan_cycle and last_auto_scan_cycle.get("ts") else None,
         "markets_configured":len(universe),"symbols_configured":sum(len(v) for v in universe.values()),
         "market_coverage":(last_auto_scan_cycle or {}).get("markets",[]),
@@ -588,7 +654,7 @@ AGENT_ROSTER=[
  ("multi_timeframe","Multi-Timeframe","derived_from_ohlcv"),
  ("predictive_model","Predictive Model","platt_calibrated_logistic_with_drift_monitor"),
  ("pattern_recognition","Pattern Recognition","automatic"),
- ("portfolio_allocation","Portfolio Allocation","indicative_only"),
+ ("portfolio_allocation","Portfolio Allocation","dynamic_risk_budget_plus_indicative_weights"),
  ("execution_quality","Execution Quality","estimated_costs"),
  ("trade_review","Trade Review","automatic"),
  ("black_swan","Black Swan Risk","heuristic_alerts"),
