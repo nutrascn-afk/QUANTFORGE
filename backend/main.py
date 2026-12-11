@@ -487,11 +487,11 @@ async def telegram_webhook(request: Request):
         store.log("telegram_status_snapshot", status_snapshot)
         store.log("portfolio_snapshot", status_snapshot)
         persist_broker_state()
-        reply = (f"QUANTFORGE PAPER\\nAs of: {as_of}\\n"
-                 f"Equity: {current.get('equity')}\\n"
-                 f"Cash: {current.get('cash')}\\n"
-                 f"Positions: {len(current.get('open_positions', []))}\\n"
-                 f"Risk lock: {current.get('lock_reason') or 'none'}\\n"
+        reply = (f"QUANTFORGE PAPER\nAs of: {as_of}\n"
+                 f"Equity: {current.get('equity')}\n"
+                 f"Cash: {current.get('cash')}\n"
+                 f"Positions: {len(current.get('open_positions', []))}\n"
+                 f"Risk lock: {current.get('lock_reason') or 'none'}\n"
                  f"Scanner paused: {current.get('paused', False)}")
     elif command == "/positions":
         with broker_lock:
