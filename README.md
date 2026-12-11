@@ -148,6 +148,8 @@ All automatic execution remains paper-only and uses QUANTFORGE's internal simula
 
 ## Portfolio risk budget and position supervision
 
+This combined release candidate is maintained as a single paper-only deployment unit.
+
 - The scan pipeline applies a deterministic per-market inverse-volatility risk budget and reduces the multiplier further when the candidate is highly correlated with an already-held position. The multiplier is capped at 1.0, so it cannot increase configured base risk; hard PaperBroker exposure, daily-loss and drawdown limits remain authoritative.
 - A separate 60-second paper position-supervision loop checks open positions against fresh one-minute candles, applies stop/target exits and tightens (never loosens) trailing stops. It skips stale quotes and persists closed trades/state. This loop runs only while the Render process is awake; it cannot overcome Free-plan suspension.
 - If the candidate lacks at least 60 completed return observations, its new-entry risk budget is zero. This is a conservative entry gate, not a liquidation signal.
