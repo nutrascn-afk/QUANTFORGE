@@ -403,6 +403,11 @@ def home():
 @app.get("/api/health")
 def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
 
+@app.get("/api/data/providers")
+def data_provider_status():
+    """Configured read-only market-data sources; never returns API credentials."""
+    return market_data.providers_status()
+
 @app.get("/api/persistence")
 def persistence_status():
  return {**cloud_store.status(),"configured":cloud_store.enabled,"storage":"supabase" if cloud_store.enabled else "local-only","mode":"paper-only"}
@@ -759,6 +764,7 @@ def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int
   age=max(0.0,(datetime.now(timezone.utc)-last_ts).total_seconds())
   return {"symbol":symbol,"market":market,"timeframe":timeframe,
    "data_as_of":last_ts.isoformat(),"data_age_seconds":round(age,1),"candle_count":len(frame),
+   "provider":frame.attrs.get("provider","unknown"),
    "candles":[{"time":str(i),"open":float(r.open),"high":float(r.high),"low":float(r.low),"close":float(r.close),"volume":float(r.volume)}
    for i,r in frame.iterrows()]}
  except Exception as exc:raise HTTPException(502,f"Market data unavailable: {exc}")
@@ -817,6 +823,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
          "ts":datetime.now(timezone.utc).isoformat()}
     latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
         "ts":datetime.now(timezone.utc).isoformat(),
+        "data_provider":frame.attrs.get("provider","unknown"),
         "data_as_of":data_as_of.isoformat(),
         "data_age_seconds":freshness["age_seconds"],
         "selected_signal":analysis.get("selected_signal"),
@@ -826,7 +833,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
     supervisor_closed=False
    closed=None
    selected=analysis["selected_signal"]
-   item={**analysis,"status":"error" if analysis.get("error") else "ok","closed_position":None}
+   item={**analysis,"status":"error" if analysis.get("error") else "ok",
+       "data_provider":frame.attrs.get("provider","unknown"),"closed_position":None}
    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
    with broker_lock:
     current_position=broker.positions.get(symbol)

@@ -154,3 +154,12 @@ This combined release candidate is maintained as a single paper-only deployment 
 - A separate 60-second paper position-supervision loop checks open positions against fresh one-minute candles, applies stop/target exits and tightens (never loosens) trailing stops. It skips stale quotes and persists closed trades/state. This loop runs only while the Render process is awake; it cannot overcome Free-plan suspension.
 - If the candidate lacks at least 60 completed return observations, its new-entry risk budget is zero. This is a conservative entry gate, not a liquidation signal.
 - Render Free cannot guarantee 24/7 execution while the hosting provider may sleep/restart; persistent cloud state helps recovery but does not keep a process running.
+
+## Redundant market-data provider and uptime
+
+- Primary crypto candles: public CCXT exchange endpoints (Kraken by default); Yahoo Finance is the secondary source for supported USD pairs.
+- Primary non-crypto candles: Yahoo Finance. An optional Twelve Data fallback is available for stocks, ETFs, forex, commodities, indices and supported crypto symbols.
+- To enable the secondary provider, create an API key in Twelve Data and add `TWELVE_DATA_API_KEY` to the Render service Environment. The key is read only by the backend, is never returned by status endpoints, and is never committed to GitHub. Free-plan symbol coverage, historical depth and request credits are limited; unsupported symbols remain explicitly unavailable.
+- The authenticated `GET /api/data/providers` endpoint reports configured provider names without exposing credentials. Candle responses include the provider used. The system continues to block entries on stale or invalid data.
+- A GitHub Actions scheduled health check pings the public Render health endpoint every five minutes to reduce Free-instance sleep. GitHub scheduling can be delayed, and this does not guarantee 24/7 availability or override Render workspace hour limits.
+- Telegram notifications/control are already implemented in the code but require a bot token and chat ID. Add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in Render only after creating your bot with Telegram's BotFather; never commit either secret. The separate polling controller is not enabled as a Render service yet.

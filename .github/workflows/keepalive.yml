@@ -1,0 +1,33 @@
+name: QUANTFORGE Render keepalive
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quantforge-render-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wake and check the paper-only API
+        env:
+          HEALTH_URL: https://quantforge-api-k6pe.onrender.com/api/health
+        run: |
+          for attempt in 1 2 3; do
+            if curl --fail --silent --show-error --max-time 25 "$HEALTH_URL"; then
+              echo
+              exit 0
+            fi
+            echo "Health check attempt $attempt failed."
+            sleep 10
+          done
+          echo "QUANTFORGE health endpoint did not respond successfully."
+          exit 1
