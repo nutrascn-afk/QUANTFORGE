@@ -23,6 +23,7 @@ from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify, configure_webhook, verify_webhook_secret
+from .agent_telemetry import compact_agent_payload
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
@@ -84,6 +85,54 @@ def agent_health_status(last_status):
                "estimated", "indicative_only", "small_sample", "throttled",
                "normal", "blocked"}
     return "active" if last_status in healthy else "degraded"
+
+def record_agent_run(stage, item, market, timeframe, run_ts=None):
+    agent_id = stage.get("agent")
+    if not agent_id:
+        return
+    status = stage.get("status", "unknown")
+    output = stage.get("result")
+    if output is None:
+        output = stage.get("detail", "")
+    agent_last_runs[agent_id] = {
+        "status": status,
+        "health": agent_health_status(status),
+        "detail": str(stage.get("detail", ""))[:320],
+        "ts": run_ts or datetime.now(timezone.utc).isoformat(),
+        "input": {
+            "symbol": item.get("symbol"),
+            "market": market,
+            "timeframe": timeframe,
+            "data_as_of": item.get("data_as_of"),
+            "provider": item.get("data_provider"),
+        },
+        "output": compact_agent_payload(output),
+        "error": (str(stage.get("detail", ""))[:320]
+                  if status in {"error", "failed"} else None),
+    }
+
+
+def restore_agent_telemetry():
+    import json
+    for event in reversed(store.recent(200)):
+        if event.get("kind") != "scan":
+            continue
+        payload = event.get("payload") or {}
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except (TypeError, ValueError):
+                continue
+        if not isinstance(payload, dict):
+            continue
+        for item in payload.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            for stage in item.get("pipeline", []):
+                if isinstance(stage, dict):
+                    record_agent_run(stage, item, payload.get("market"),
+                                     payload.get("timeframe"), event.get("ts"))
+
 
 def persist_broker_state():
     if not cloud_store.enabled: return False
@@ -345,6 +394,7 @@ async def lifespan(app):
             store.log("telegram_webhook_configured", webhook_status)
         except Exception as exc:
             store.log("telegram_webhook_error", {"error_type": type(exc).__name__})
+    restore_agent_telemetry()
     event=store.last_event("auto_scan_cycle")
     if event:
         try:
@@ -734,8 +784,12 @@ def agent_status():
             status="idle"
         else:
             status=agent_health_status(last.get("status"))
-        agents.append({"id":agent_id,"name":name,"status":status,"mode":mode,
-                       "last_run":last.get("ts") if last else None,"last_detail":last.get("detail") if last else None})
+        agents.append({"id":agent_id,"name":name,"status":status,"health":status,
+                       "mode":mode,"last_run":last.get("ts") if last else None,
+                       "last_detail":last.get("detail") if last else None,
+                       "last_input":last.get("input") if last else None,
+                       "last_output":last.get("output") if last else None,
+                       "last_error":last.get("error") if last else None})
     return {"total":len(agents),"agents":agents,
         "configured_gemini_keys":len(settings.gemini_api_keys),
         "safety":"paper-only; unavailable data is reported explicitly; broker risk controls remain authoritative"}
@@ -874,8 +928,11 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
      if stage["agent"]=="order_flow" and stage.get("status")!="complete":
       previous=agent_last_runs.get("order_flow")
       if previous and previous.get("status")=="complete":continue
-     agent_last_runs[stage["agent"]]={"status":stage.get("status"),"detail":stage.get("detail"),
-         "ts":datetime.now(timezone.utc).isoformat()}
+     record_agent_run(stage, {
+         "symbol": symbol,
+         "data_as_of": data_as_of.isoformat(),
+         "data_provider": frame.attrs.get("provider", "unknown"),
+     }, market, timeframe)
     latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
         "ts":datetime.now(timezone.utc).isoformat(),
         "data_provider":frame.attrs.get("provider","unknown"),
