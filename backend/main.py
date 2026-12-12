@@ -38,7 +38,7 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .position_intelligence import assess_position, resolve_bar_exit
-from .persistence_safety import lock_broker_on_restore_failure
+from .persistence_safety import lock_broker_on_restore_failure, cloud_persistence_allows_entries
 from .portfolio_budget import dynamic_risk_budget
 from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
@@ -1658,6 +1658,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
       item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
      elif not gate.get("allowed",True):
       item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
+     elif not cloud_persistence_allows_entries(cloud_store):
+      item["paper_execution"]={"opened":False,"reason":"Supabase persistence degraded; new paper entries are blocked until cloud persistence recovers."}
      elif not broker.paused and not broker.lock_reason:
       item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
      else:
