@@ -32,7 +32,7 @@ class Settings:
     gemini_api_key_4: str = os.getenv("GEMINI_API_KEY_4","")
     gemini_model: str = os.getenv("GEMINI_MODEL","gemini-3.1-flash-lite")
     groq_api_key: str = os.getenv("GROQ_API_KEY","")
-    groq_model: str = os.getenv("GROQ_MODEL","llama-3.3-70b-versatile")
+    groq_model: str = os.getenv("GROQ_MODEL","openai/gpt-oss-120b")
     openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY","")
     openrouter_model: str = os.getenv("OPENROUTER_MODEL","openrouter/free")
     ai_daily_review_enabled: bool = os.getenv("AI_DAILY_REVIEW_ENABLED","true").lower()=="true"
