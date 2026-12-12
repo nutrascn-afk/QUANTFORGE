@@ -295,22 +295,22 @@ async def run_ai_experiment_cycle():
                 "note":"Se necesitan al menos 10 operaciones cerradas para proponer experimentos."}
     else:
         proposals=await propose_experiments({**summary,"learning":learning},settings.gemini_model,settings.gemini_api_keys)
+        shadow=last_ai_shadow_champion()
+        shadow_proposal=None
+        research_proposals=list(proposals)
+        if shadow and shadow.get("params"):
+            shadow_proposal={"name":"Previously approved shadow benchmark",
+                "hypothesis":"Revalidate the current research-only champion.","params":shadow["params"]}
+            research_proposals.append(shadow_proposal)
         market_results={}
         for market,symbols in automatic_scan_universe().items():
             market_results[market]=evaluate_experiments(market_data,symbols[:5],market,settings.scan_timeframe,
                 settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
-                settings.risk_per_trade,proposals)
+                settings.risk_per_trade,research_proposals)
         candidates=[_aggregate_experiment(market_results,proposal) for proposal in proposals]
-        shadow=last_ai_shadow_champion()
         shadow_review=None
-        if shadow and shadow.get("params"):
-            shadow_proposal={"name":"Previously approved shadow benchmark","hypothesis":"Revalidate the current research-only champion.","params":shadow["params"]}
-            shadow_markets={}
-            for market,symbols in automatic_scan_universe().items():
-                shadow_markets[market]=evaluate_experiments(market_data,symbols[:5],market,settings.scan_timeframe,
-                    settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
-                    settings.risk_per_trade,[shadow_proposal])
-            shadow_candidate=_aggregate_experiment(shadow_markets,shadow_proposal)
+        if shadow_proposal:
+            shadow_candidate=_aggregate_experiment(market_results,shadow_proposal)
             decision=shadow_champion_decision(shadow,shadow_candidate)
             shadow_review={"candidate":shadow_candidate,"decision":decision}
             if decision.get("action")!="retain_shadow":
