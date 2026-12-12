@@ -26,7 +26,7 @@ from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify, configure_webhook, verify_webhook_secret
-from .agent_telemetry import build_agent_record
+from .agent_telemetry import agent_health_status, build_agent_record
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
