@@ -35,3 +35,12 @@ def test_unconfigured_providers_do_not_make_network_calls():
     assert result["successful_independent_providers"] == 0
     assert result["providers"]["groq"]["status"] == "not_configured"
     assert result["providers"]["openrouter"]["status"] == "not_configured"
+
+def test_paid_or_unapproved_models_are_blocked_without_network_calls():
+    result = asyncio.run(run_independent_reviews(
+        [{"symbol":"BTC/USD"}], {}, "groq-key", "paid-or-unknown-model",
+        "router-key", "some-provider/paid-model"
+    ))
+    assert result["providers"]["groq"]["status"] == "blocked"
+    assert result["providers"]["openrouter"]["status"] == "blocked"
+    assert result["successful_independent_providers"] == 0
