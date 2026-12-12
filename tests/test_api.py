@@ -14,6 +14,9 @@ def test_health_is_paper_only():
     assert response.status_code==200
     assert response.json()["mode"]=="paper-only"
     assert response.json()["live_trading"] is False
+    assert isinstance(response.json()["persistence_enabled"], bool)
+    assert isinstance(response.json()["persistence_healthy"], bool)
+    assert isinstance(response.json()["daily_ai_review_enabled"], bool)
 
 def test_dashboard_is_served():
     response=request("GET","/")
