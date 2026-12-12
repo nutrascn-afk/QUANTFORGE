@@ -45,11 +45,11 @@ def _forecast_for_signal(signal: dict, context: dict) -> tuple[dict, dict | None
     if isinstance(evidence, list):
         symbol = str(signal.get("symbol") or "")
         data_as_of = signal.get("data_as_of")
+        if not symbol or not data_as_of:
+            return {}, None
         matches = [item for item in evidence if isinstance(item, dict)
-                   and str(item.get("symbol") or "") == symbol]
-        if data_as_of:
-            matches = [item for item in matches
-                       if str(item.get("data_as_of") or "") == str(data_as_of)]
+                   and str(item.get("symbol") or "") == symbol
+                   and str(item.get("data_as_of") or "") == str(data_as_of)]
         if len(matches) != 1:
             return {}, None
         item = matches[0]
