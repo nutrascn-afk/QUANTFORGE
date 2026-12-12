@@ -128,3 +128,26 @@ class Store:
             g["win_rate"]=round(g["wins"]/g["trades"],4) if g["trades"] else 0
             g["net_pnl"]=round(g["net_pnl"],2);result.append(g)
         return sorted(result,key=lambda x:(x["strategy"],x["symbol"]))
+
+
+    def ai_quota_usage_today(self,provider,day):
+        """Aggregate persisted external-AI request/token usage for one UTC day."""
+        with self.connect() as db:
+            rows=db.execute(
+                "SELECT payload FROM events WHERE kind='ai_quota_usage' AND ts>=?",
+                (day+"T00:00:00+00:00",)
+            ).fetchall()
+        requests=0
+        tokens=0
+        for row in rows:
+            try:
+                payload=json.loads(row["payload"])
+                if payload.get("provider")!=provider:
+                    continue
+                requests+=1
+                value=(payload.get("usage") or {}).get("total_tokens")
+                if isinstance(value,(int,float)) and value>0:
+                    tokens+=int(value)
+            except (TypeError,ValueError):
+                continue
+        return {"requests":requests,"tokens":tokens}
