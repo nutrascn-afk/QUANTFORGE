@@ -687,6 +687,7 @@ def supervise_open_positions_once():
                 if bar_exit.get("status")=="invalid_data":
                     errors+=1
                     continue
+                checked+=1
                 if bar_exit.get("status")=="exit":
                     result=broker.close(position.symbol,bar_exit["price"],bar_exit["reason"])
                     if result.get("closed"):
@@ -712,7 +713,6 @@ def supervise_open_positions_once():
                     if result and result.get("closed"):
                         closed_count+=1
                         changed=True
-                    checked+=1
             if result and result.get("closed"):
                 store.log("trade",result)
                 try:
