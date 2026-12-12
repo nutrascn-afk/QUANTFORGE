@@ -68,7 +68,8 @@ def build_portfolio_capital_report(
             warnings.append("Skipped invalid position data in capital allocation report.")
             continue
         notional = mark * quantity
-        stop_risk = abs(entry - stop) * quantity
+        stop_distance = max(0.0, entry - stop) if side == "long" else max(0.0, stop - entry)
+        stop_risk = stop_distance * quantity
         signed = notional if side == "long" else -notional
         market = str(market_by_symbol.get(symbol, "unknown"))
         rows.append({
