@@ -146,6 +146,18 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                 error=type(exc).__name__, max_tokens=reserved_tokens)
             reserved = False
         raise
+    except (ValueError, TypeError) as exc:
+        if _quota_manager and reserved:
+            _quota_manager.record(provider.lower(), model, "error",
+                error="invalid_provider_response", max_tokens=reserved_tokens)
+            reserved = False
+        raise
+    if not isinstance(payload, dict):
+        if _quota_manager and reserved:
+            _quota_manager.record(provider.lower(), model, "error",
+                error="invalid_provider_response", max_tokens=reserved_tokens)
+            reserved = False
+        raise ValueError("provider returned a non-object response")
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     if _quota_manager and reserved:
         _quota_manager.record(provider.lower(), model, "success", usage,
