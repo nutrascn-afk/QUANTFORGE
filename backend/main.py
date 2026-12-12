@@ -1113,7 +1113,20 @@ def ai_provider_status():
 @app.get("/api/ai/quotas")
 async def ai_quota_status():
     result=ai_quota_manager.status()
-    result["providers"]["openrouter"]["account"]=await openrouter_key_status(settings.openrouter_api_key)
+    result["providers"]["gemini"].update({
+        "configured":bool(settings.gemini_api_keys),
+        "model":settings.gemini_model,
+        "configured_keys":len(settings.gemini_api_keys),
+    })
+    result["providers"]["groq"].update({
+        "configured":bool(settings.groq_api_key.strip()),
+        "model":settings.groq_model,
+    })
+    result["providers"]["openrouter"].update({
+        "configured":bool(settings.openrouter_api_key.strip()),
+        "model":settings.openrouter_model,
+        "account":await openrouter_key_status(settings.openrouter_api_key),
+    })
     return result
 
 
