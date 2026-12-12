@@ -71,20 +71,121 @@ def generate_all_signals(frame,symbol):
     return [s for s in signals if s is not None]
 
 
-def route_signals(signals, regime="unknown", volatility_regime="stable"):
-    """Choose strategies suited to the detected regime; never manufacture a signal."""
-    if not signals:
-        return []
-    if regime=="sideways":
-        preferred=[s for s in signals if s.strategy=="MEAN_REVERSION_BB_RSI"]
-    elif regime=="bullish":
-        preferred=[s for s in signals if s.side=="long" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT","MOMENTUM_ROC_EMA"}]
-    elif regime=="bearish":
-        preferred=[s for s in signals if s.side=="short" and s.strategy in {"TREND_EMA_RSI","DONCHIAN_BREAKOUT"}]
-    else:
-        preferred=list(signals)
-    if volatility_regime=="expanding":
-        breakout=[s for s in preferred if s.strategy=="DONCHIAN_BREAKOUT"]
-        if breakout:
-            preferred=breakout
-    return preferred
+def _strategy_family(signal):
+    name=str(getattr(signal,"strategy","")).upper()
+    if "MEAN_REVERSION" in name:
+        return "mean_reversion"
+    if "BREAKOUT" in name or "DONCHIAN" in name:
+        return "breakout"
+    if "MOMENTUM" in name or "ROC" in name:
+        return "momentum"
+    if "TREND" in name or "EMA" in name:
+        return "trend"
+    return "other"
+
+
+def rank_strategy_candidates(signals, regime="unknown", volatility_regime="stable",
+                             regime_confidence=0.0):
+    """Rank valid single-instrument signals using regime fit and risk geometry.
+
+    This router ranks candidates; it never creates signals, changes risk limits,
+    or promotes research-only pairs/grid strategies into the execution path.
+    """
+    regime=str(regime or "unknown").lower()
+    volatility_regime=str(volatility_regime or "unknown").lower()
+    confidence=max(0.0,min(1.0,float(regime_confidence or 0.0)))
+    if regime not in {"bullish","bearish","sideways"} or confidence<0.20:
+        regime="unknown"
+        confidence=0.0
+
+    rows=[]
+    for signal in signals or []:
+        try:
+            side=str(signal.side).lower()
+            price=float(signal.price);stop=float(signal.stop);target=float(signal.target)
+            raw_confidence=max(0.0,min(1.0,float(signal.confidence)))
+            if side not in {"long","short"} or not all(pd.notna(x) for x in (price,stop,target,raw_confidence)):
+                continue
+            if price<=0 or raw_confidence<=0:
+                continue
+            risk=(price-stop) if side=="long" else (stop-price)
+            reward=(target-price) if side=="long" else (price-target)
+            if risk<=0 or reward<=0:
+                continue
+            rr=reward/risk
+            if rr<1.0:
+                continue
+            family=_strategy_family(signal)
+            regime_factor=1.0
+            rationale=[]
+            directional=family in {"trend","momentum","breakout"}
+            if regime=="sideways":
+                if family=="mean_reversion":
+                    regime_factor+=0.25*confidence
+                    rationale.append("mean reversion favored in sideways regime")
+                elif directional:
+                    regime_factor-=0.20*confidence
+                    rationale.append("directional strategy discounted in sideways regime")
+            elif regime in {"bullish","bearish"}:
+                aligned=(side=="long" if regime=="bullish" else side=="short")
+                if directional and aligned:
+                    regime_factor+=0.20*confidence
+                    rationale.append(f"{regime}-aligned directional strategy")
+                elif directional and not aligned:
+                    regime_factor-=0.45*confidence
+                    rationale.append("direction conflicts with detected trend")
+                elif family=="mean_reversion":
+                    regime_factor-=0.12*confidence
+                    rationale.append("counter-trend mean reversion discounted")
+            volatility_factor=1.0
+            if volatility_regime=="expanding":
+                if family=="breakout":
+                    volatility_factor+=0.20
+                    rationale.append("breakout favored during volatility expansion")
+                elif family=="momentum":
+                    volatility_factor+=0.08
+                    rationale.append("momentum modestly favored during volatility expansion")
+                elif family=="mean_reversion":
+                    volatility_factor-=0.20
+                    rationale.append("mean reversion discounted during volatility expansion")
+            elif volatility_regime=="contracting":
+                if family=="mean_reversion":
+                    volatility_factor+=0.12
+                    rationale.append("mean reversion favored during volatility contraction")
+                elif family=="breakout":
+                    volatility_factor-=0.08
+                    rationale.append("breakout discounted during volatility contraction")
+            rr_factor=min(1.15,max(0.80,rr/2.0))
+            score=raw_confidence*max(0.05,regime_factor)*max(0.05,volatility_factor)*rr_factor
+            rows.append({"signal":signal,"score":score,"confidence":raw_confidence,
+                         "risk_reward":rr,"family":family,"rationale":rationale})
+        except (AttributeError,TypeError,ValueError,OverflowError):
+            continue
+
+    rows.sort(key=lambda row:(row["score"],row["confidence"],row["risk_reward"],
+                              str(getattr(row["signal"],"strategy",""))),reverse=True)
+    report={
+        "status":"complete" if rows else "no_valid_candidates",
+        "regime":regime,"regime_confidence":round(confidence,3),
+        "volatility_regime":volatility_regime,
+        "candidate_count":len(signals or []),"valid_candidate_count":len(rows),
+        "ranked_candidates":[{
+            "symbol":getattr(row["signal"],"symbol",""),
+            "strategy":getattr(row["signal"],"strategy",""),
+            "family":row["family"],"side":row["signal"].side,
+            "raw_confidence":round(row["confidence"],4),
+            "router_score":round(row["score"],4),
+            "risk_reward_ratio":round(row["risk_reward"],3),
+            "rationale":row["rationale"] or ["neutral regime weighting; ranked by confidence and risk/reward"],
+            "selected":index==0,
+        } for index,row in enumerate(rows)],
+        "selection_policy":"Regime fit + volatility fit + confidence + reward/risk; invalid geometry and reward/risk below 1.0 are rejected.",
+        "execution_scope":"Single-instrument paper signals only. Pairs, statistical-arbitrage and grid remain research-only.",
+    }
+    return [row["signal"] for row in rows],report
+
+
+def route_signals(signals, regime="unknown", volatility_regime="stable",
+                  regime_confidence=0.0):
+    """Return valid candidates in adaptive rank order; never manufacture a signal."""
+    return rank_strategy_candidates(signals,regime,volatility_regime,regime_confidence)[0]
