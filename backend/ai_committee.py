@@ -12,7 +12,7 @@ from typing import Any
 _ALLOWED_VERDICTS = {"review_only", "reject_for_review", "insufficient_data"}
 
 
-def _parse_report(report: Any) -> tuple[str | None, str | None]:
+def parse_committee_report(report: Any) -> tuple[str | None, str | None]:
     if not isinstance(report, str) or not report.strip():
         return None, "empty_report"
     raw = report.strip()
@@ -65,7 +65,7 @@ def aggregate_ai_committee(gemini: dict | None, independent_reviews: dict | None
             failures.append({"provider": "gemini", "reviewer": role,
                              "reason": str(review.get("error") or "review_failed")[:120]})
             continue
-        verdict, error = _parse_report(review.get("report"))
+        verdict, error = parse_committee_report(review.get("report"))
         if error:
             failures.append({"provider": "gemini", "reviewer": role, "reason": error})
             continue
@@ -82,7 +82,7 @@ def aggregate_ai_committee(gemini: dict | None, independent_reviews: dict | None
                              "reviewer": provider,
                              "reason": str(result.get("error") or result.get("status"))[:120]})
             continue
-        verdict, error = _parse_report(result.get("report"))
+        verdict, error = parse_committee_report(result.get("report"))
         if error:
             failures.append({"provider": provider, "reviewer": provider, "reason": error})
             continue
