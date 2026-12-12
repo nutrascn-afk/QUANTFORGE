@@ -49,7 +49,23 @@ async def openrouter_free_models(api_key: str = "", limit: int = 3) -> list[str]
                 continue
             model_id = row.get("id")
             pricing = row.get("pricing") or {}
+            architecture = row.get("architecture") or {}
+            output_modalities = architecture.get("output_modalities") or []
+            supported = set(row.get("supported_parameters") or [])
+            description = str(row.get("description") or "").lower()
+            model_name = str(row.get("name") or "").lower()
             if not isinstance(model_id, str) or not model_id.endswith(":free"):
+                continue
+            # This reviewer needs ordinary text generation, not a tool-only
+            # constrained decoder or a model that cannot accept our bounded
+            # chat-completion parameters.
+            if "text" not in output_modalities or "temperature" not in supported:
+                continue
+            if not ({"max_tokens", "max_completion_tokens"} & supported):
+                continue
+            if ("toolcall" in model_id.lower() or "toolcall" in model_name
+                    or "only returns the tool" in description
+                    or "constrained decoding model" in description):
                 continue
             try:
                 free_price = float(pricing.get("prompt")) == 0 and float(pricing.get("completion")) == 0
