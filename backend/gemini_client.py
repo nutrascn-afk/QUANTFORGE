@@ -67,6 +67,13 @@ async def generate_content(model, prompt, generation_config, api_keys):
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": generation_config})
                 response.raise_for_status()
                 body = response.json()
+                if not isinstance(body, dict):
+                    raise ValueError("Gemini returned a non-object response.")
+                candidates = body.get("candidates") or []
+                parts = (candidates[0].get("content") or {}).get("parts", []) if candidates and isinstance(candidates[0], dict) else []
+                if not any(isinstance(part, dict) and str(part.get("text", "")).strip()
+                           for part in parts):
+                    raise ValueError("Gemini returned an empty or blocked candidate response.")
                 metadata = body.get("usageMetadata") or {}
                 if _quota_manager and reserved:
                     _quota_manager.record("gemini", model, "success", {

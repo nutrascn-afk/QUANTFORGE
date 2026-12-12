@@ -54,3 +54,51 @@ def test_bad_request_does_not_retry_other_key(monkeypatch):
 def test_no_keys_fails_clearly():
     with pytest.raises(GeminiPoolError):
         asyncio.run(generate_content("model","prompt",{},()))
+
+
+def test_empty_gemini_candidate_is_not_counted_as_success(monkeypatch):
+    class TrackingQuotaManager:
+        def __init__(self):
+            self.reserved = 0
+            self.records = []
+
+        def reserve(self, *args, **kwargs):
+            self.reserved += 1
+
+        def record(self, provider, model, status, usage=None, **kwargs):
+            self.reserved -= 1
+            self.records.append((status, usage, kwargs))
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": []}}],
+                    "usageMetadata": {"totalTokenCount": 20}}
+
+    class Client:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    manager = TrackingQuotaManager()
+    monkeypatch.setattr("backend.gemini_client._quota_manager", manager)
+    monkeypatch.setattr("backend.gemini_client.httpx.AsyncClient", Client)
+
+    with pytest.raises(GeminiPoolError, match="invalid response"):
+        asyncio.run(generate_content("model", "prompt", {"maxOutputTokens": 100}, ("key",)))
+
+    assert manager.reserved == 0
+    assert manager.records[0][0] == "error"
