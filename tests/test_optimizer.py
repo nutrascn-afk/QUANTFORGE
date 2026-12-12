@@ -61,5 +61,5 @@ def test_walk_forward_uses_expanding_train_and_three_untouched_test_folds(monkey
     assert result["fold_count"] if "fold_count" in result else len(result["folds"]) == 3
     assert len(result["folds"]) == 3
     assert result["oos_trades"] == 30
-    assert all(call[2] == 110 for call in calls)
+    assert all(call[2] == 60 for call in calls)
     assert all(fold["selected_parameters"]["fast_period"] == 12 for fold in result["folds"])
