@@ -191,7 +191,9 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
         def json(self):
             return {"data": [
                 {"id": "vendor/paid-model", "pricing": {"prompt": "0", "completion": "0"}},
-                {"id": "vendor/free-model:free", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "vendor/free-model:free", "pricing": {"prompt": "0", "completion": "0"},
+                 "architecture": {"output_modalities": ["text"]},
+                 "supported_parameters": ["temperature", "max_tokens"]},
                 {"id": "vendor/not-free:free", "pricing": {"prompt": "0.000001", "completion": "0"}},
                 {"id": "scaledown/toolcall:free", "name": "ScaleDown Toolcall",
                  "description": "Constrained decoding model; only returns the tool call.",
