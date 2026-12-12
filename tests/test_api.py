@@ -61,3 +61,33 @@ def test_remote_api_requires_bearer_token(monkeypatch):
         assert allowed.status_code==200
     finally:
         object.__setattr__(main.settings,"api_access_token",original)
+
+
+def test_manual_close_uses_fresh_completed_market_bar(monkeypatch):
+    import pandas as pd
+    import backend.main as main
+    from backend.paper import PaperBroker
+
+    broker = PaperBroker(fee_rate=0, spread_bps=0, slippage_bps=0)
+    signal = main.Signal("TEST", "long", 100.0, 90.0, 130.0, 0.8, "test", "manual close test")
+    assert broker.open(signal)["opened"] is True
+    monkeypatch.setattr(main, "broker", broker)
+
+    index = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=120, freq="min")
+    close = pd.Series([105.0] * 120, index=index)
+    frame = pd.DataFrame({
+        "open": close, "high": close + 1, "low": close - 1,
+        "close": close, "volume": 1000.0,
+    }, index=index)
+    monkeypatch.setattr(main.market_data, "candles", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(main, "market_data_freshness", lambda *args, **kwargs: {"stale": False})
+    monkeypatch.setattr(main, "persist_broker_state", lambda: None)
+    monkeypatch.setattr(main.store, "log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "notify", lambda *args, **kwargs: None)
+
+    response = request("POST", "/api/close-current/TEST")
+    assert response.status_code == 200
+    assert response.json()["closed"] is True
+    assert response.json()["exit"] == 105.0
+    assert response.json()["price_source"] == "fresh_1m_close"
+    assert "TEST" not in broker.positions
