@@ -40,18 +40,27 @@ def assess_position(position, mark, atr_value=None, now=None):
         return {"symbol": getattr(position, "symbol", None), "status": "invalid_data",
                 "proposed_stop": None, "r_multiple": None}
 
-    r_multiple = ((mark_value - entry) * direction) / initial_risk
+    estimated_risk_reference = bool(getattr(position, "initial_stop_estimated", False))
+    r_multiple = None if estimated_risk_reference else ((mark_value - entry) * direction) / initial_risk
     best = _positive(getattr(position, "best_price", None)) or entry
     atr = _positive(atr_value)
     candidate = None
-    stage = "risk_open"
-    if r_multiple >= 1.0:
-        stage = "break_even_armed"
-        candidate = entry
-    if r_multiple >= 1.5 and atr is not None:
-        stage = "volatility_trailing"
-        trail = best - 2.0 * atr if side == "long" else best + 2.0 * atr
-        candidate = max(entry, trail) if side == "long" else min(entry, trail)
+    stage = "legacy_monitoring" if estimated_risk_reference else "risk_open"
+    if estimated_risk_reference:
+        # Preserve the former 2-ATR trailing behaviour until a reliable initial
+        # stop exists; never invent an R multiple for a legacy position.
+        favourable = (mark_value - entry) * direction
+        if atr is not None and favourable >= 2.0 * atr:
+            stage = "legacy_volatility_trailing"
+            candidate = best - 2.0 * atr if side == "long" else best + 2.0 * atr
+    else:
+        if r_multiple >= 1.0:
+            stage = "break_even_armed"
+            candidate = entry
+        if r_multiple >= 1.5 and atr is not None:
+            stage = "volatility_trailing"
+            trail = best - 2.0 * atr if side == "long" else best + 2.0 * atr
+            candidate = max(entry, trail) if side == "long" else min(entry, trail)
 
     # A proposal is emitted only when it tightens the existing stop and stays
     # strictly on the safe side of the current market mark.
@@ -93,8 +102,9 @@ def assess_position(position, mark, atr_value=None, now=None):
         "stop": stop,
         "target": target,
         "initial_stop": initial_stop,
-        "initial_risk_per_unit": round(initial_risk, 8),
-        "r_multiple": round(r_multiple, 4),
+        "initial_risk_per_unit": None if estimated_risk_reference else round(initial_risk, 8),
+        "risk_reference_quality": "estimated_legacy_stop" if estimated_risk_reference else "original_stop",
+        "r_multiple": round(r_multiple, 4) if r_multiple is not None else None,
         "stop_distance_pct": round(stop_distance, 6),
         "target_distance_pct": round(target_distance, 6),
         "remaining_reward_to_risk": round(remaining_rr, 4) if remaining_rr is not None else None,
