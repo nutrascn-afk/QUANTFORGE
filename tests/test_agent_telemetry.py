@@ -23,6 +23,7 @@ def test_agent_health_distinguishes_success_idle_and_failure():
     assert agent_health_status("configured_on_demand") == "idle"
     assert agent_health_status("error") == "degraded"
     assert agent_health_status("partial") == "degraded"
+    assert agent_health_status("blocked") == "degraded"
 
 
 def test_agent_record_is_bounded_and_keeps_run_metadata():
