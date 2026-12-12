@@ -249,3 +249,50 @@ def test_openrouter_empty_router_choices_triggers_free_model_fallback(monkeypatc
     assert result["status"] == "complete"
     assert result["fallback_used"] is True
     assert attempts == ["openrouter/free", "vendor/model-a:free"]
+
+
+def test_openrouter_quota_exhaustion_does_not_trigger_fallback_discovery(monkeypatch):
+    attempts = []
+    discoveries = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        raise AIQuotaExceeded("quota exhausted")
+
+    async def fake_models(_key, limit=3):
+        discoveries.append(limit)
+        return ["vendor/model-a:free"]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "budget_exhausted"
+    assert attempts == ["openrouter/free"]
+    assert discoveries == []
+
+
+def test_openrouter_quota_exhaustion_stops_candidate_fallback(monkeypatch):
+    attempts = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        if model == "openrouter/free":
+            raise providers.OpenRouterNoFreeModel("no route")
+        raise AIQuotaExceeded("quota exhausted")
+
+    async def fake_models(_key, limit=3):
+        return ["vendor/model-a:free", "vendor/model-b:free"]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "budget_exhausted"
+    assert attempts == ["openrouter/free", "vendor/model-a:free"]
