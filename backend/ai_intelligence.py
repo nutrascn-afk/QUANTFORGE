@@ -59,11 +59,17 @@ def _forecast_for_signal(signal: dict, context: dict) -> tuple[dict, dict | None
         forecast = specialists.get("predictive_model")
         return (forecast if isinstance(forecast, dict) else {}), item
     forecast = context.get("predictive_model") or context.get("forecast") or {}
-    return (forecast if isinstance(forecast, dict) else {}), None
+    if not isinstance(forecast, dict):
+        return {}, None
+    # Backward compatibility for the original single-forecast API, whose
+    # payloads predate the explicit status field.
+    if forecast and "status" not in forecast:
+        forecast = {**forecast, "status": "complete"}
+    return forecast, None
 
 
 def _forecast_reliability(forecast: dict) -> tuple[float, list[str]]:
-    if forecast.get("status") != "complete":
+    if not forecast or forecast.get("status") != "complete":
         return 0.75, ["No hay una previsión predictiva completa vinculada a esta señal."]
     calibration = forecast.get("calibration_status", "not_provided")
     test_samples = int(max(0, _number(forecast.get("test_samples"), 0)))
