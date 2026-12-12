@@ -37,7 +37,9 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
-from .position_intelligence import assess_position
+from .position_intelligence import assess_position, resolve_bar_exit
+from .persistence_safety import lock_broker_on_restore_failure, cloud_persistence_allows_entries
+from .ai_schedule import daily_review_due
 from .portfolio_budget import dynamic_risk_budget
 from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
@@ -402,9 +404,9 @@ async def daily_ai_review_loop():
         try:
             now=datetime.now(timezone.utc)
             last=store.last_daily_review()
-            last_date=(last or {}).get("ts","")[:10]
+            last_ts=(last or {}).get("ts")
             if (settings.ai_daily_review_enabled and settings.gemini_api_keys
-                    and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()
+                    and daily_review_due(now,last_ts)
                     and store.daily_review_summary().get("closed_trades",0)>0):
                 await run_daily_ai_review()
                 await run_ai_experiment_cycle()
@@ -666,29 +668,53 @@ def supervise_open_positions_once():
                 stale+=1
                 continue
             completed=frame.iloc[:-1] if len(frame)>1 else frame
-            price=float(completed.close.iloc[-1])
+            bar=completed.iloc[-1]
+            open_price=float(bar.open)
+            high_price=float(bar.high)
+            low_price=float(bar.low)
+            price=float(bar.close)
+            if not math.isfinite(price) or price<=0:
+                errors+=1
+                continue
             volatility=float(atr(completed).iloc[-1])
             with broker_lock:
                 current=broker.positions.get(position.symbol)
                 if current is None:
                     continue
-                previous_best = current.best_price
-                if math.isfinite(price) and price > 0:
-                    if current.side == "long":
-                        current.best_price = max(float(current.best_price or current.entry), price)
-                    else:
-                        current.best_price = min(float(current.best_price or current.entry), price)
-                management = assess_position(current, price, volatility)
-                candidate = management.get("proposed_stop")
-                if candidate is not None:
-                    tightened = broker.tighten_stop(position.symbol, candidate, price)
-                    changed = changed or bool(tightened.get("updated"))
-                changed = changed or current.best_price != previous_best
-                result=broker.mark(position.symbol,price)
+                # Resolve the stop/target that was active before this candle.
+                # This avoids missing intrabar touches and avoids applying a
+                # newly tightened trailing stop retroactively to the same bar.
+                bar_exit=resolve_bar_exit(current,open_price,high_price,low_price)
+                if bar_exit.get("status")=="invalid_data":
+                    errors+=1
+                    continue
                 checked+=1
+                if bar_exit.get("status")=="exit":
+                    result=broker.close(position.symbol,bar_exit["price"],bar_exit["reason"])
+                    if result.get("closed"):
+                        closed_count+=1
+                        changed=True
+                    else:
+                        errors+=1
+                else:
+                    previous_best=current.best_price
+                    favourable_price=high_price if current.side=="long" else low_price
+                    if math.isfinite(favourable_price) and favourable_price>0:
+                        if current.side=="long":
+                            current.best_price=max(float(current.best_price or current.entry),favourable_price)
+                        else:
+                            current.best_price=min(float(current.best_price or current.entry),favourable_price)
+                    management=assess_position(current,favourable_price,volatility)
+                    candidate=management.get("proposed_stop")
+                    if candidate is not None:
+                        tightened=broker.tighten_stop(position.symbol,candidate,price)
+                        changed=changed or bool(tightened.get("updated"))
+                    changed=changed or current.best_price!=previous_best
+                    result=broker.mark(position.symbol,price)
+                    if result and result.get("closed"):
+                        closed_count+=1
+                        changed=True
             if result and result.get("closed"):
-                closed_count+=1
-                changed=True
                 store.log("trade",result)
                 try:
                     notify(f"QUANTFORGE PAPER CLOSE: {position.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
@@ -738,6 +764,9 @@ async def lifespan(app):
             restore_errors.append(f"Paper state restore failed: {exc}")
         if restore_errors:
             cloud_store.last_error="; ".join(restore_errors)
+            # Never trade from an empty/incomplete in-memory account after a
+            # failed cloud restore; preserve the saved Supabase state untouched.
+            lock_broker_on_restore_failure(broker,restore_errors)
     if os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"):
         try:
             webhook_status = await asyncio.to_thread(configure_webhook)
@@ -872,7 +901,7 @@ async def telegram_webhook(request: Request):
 
 
 @app.get("/api/health")
-def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
+def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"persistence_enabled":cloud_store.enabled,"persistence_healthy":cloud_store.enabled and not cloud_store.last_error,"daily_ai_review_enabled":settings.ai_daily_review_enabled and bool(settings.gemini_api_keys),"version":"1.2.0"}
 
 @app.get("/api/data/providers")
 def data_provider_status():
@@ -1630,6 +1659,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
       item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
      elif not gate.get("allowed",True):
       item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
+     elif not cloud_persistence_allows_entries(cloud_store):
+      item["paper_execution"]={"opened":False,"reason":"Supabase persistence degraded; new paper entries are blocked until cloud persistence recovers."}
      elif not broker.paused and not broker.lock_reason:
       item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
      else:
@@ -1682,3 +1713,52 @@ def close(symbol:str,price:float):
   try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
   except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
  return result
+
+@app.post("/api/close-current/{symbol:path}")
+def close_current(symbol:str):
+    """Manually close a paper position at a fresh quote, or its last saved mark."""
+    with broker_lock:
+        if symbol not in broker.positions:
+            raise HTTPException(404,"No open paper position for this symbol.")
+        last_mark=broker.marks.get(symbol)
+
+    price=None
+    price_source="last_known_mark"
+    warning=None
+    try:
+        frame=market_data.candles(symbol,market_for_symbol(symbol),"1m",100)
+        if frame is not None and len(frame)>=30:
+            as_of=completed_bar_as_of(frame)
+            freshness=market_data_freshness(as_of,"1m")
+            if not freshness["stale"]:
+                completed=frame.iloc[:-1] if len(frame)>1 else frame
+                candidate=float(completed.close.iloc[-1])
+                if math.isfinite(candidate) and candidate>0:
+                    price=candidate
+                    price_source="fresh_1m_close"
+    except Exception:
+        # A manual paper close remains possible if the provider is unavailable,
+        # but the UI must disclose that it used the last stored mark.
+        pass
+
+    if price is None:
+        try:
+            last_mark=float(last_mark)
+        except (TypeError,ValueError,OverflowError):
+            last_mark=None
+        if last_mark is None or not math.isfinite(last_mark) or last_mark<=0:
+            raise HTTPException(503,"No fresh quote or valid saved mark is available; position left unchanged.")
+        price=last_mark
+        warning="Fresh market data unavailable; closed at the last saved paper mark."
+
+    with broker_lock:
+        result=broker.close(symbol,price,"manual")
+    if result.get("closed"):
+        store.log("trade",result)
+        persist_broker_state()
+        try:
+            notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
+        except Exception as exc:
+            store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
+        return {**result,"price_source":price_source,"warning":warning}
+    return result

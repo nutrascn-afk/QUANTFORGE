@@ -112,3 +112,39 @@ def assess_position(position, mark, atr_value=None, now=None):
         "atr_used": atr,
         "best_price": best,
     }
+
+
+def resolve_bar_exit(position, open_price, high_price, low_price):
+    """Resolve stop/target touches from one completed OHLC bar, pessimistically.
+
+    A stop wins if both stop and target trade in the same bar. Gap-through stops
+    fill at the worse opening price; favourable target gaps fill at the open.
+    Invalid OHLC data never produces an exit.
+    """
+    open_value = _positive(open_price)
+    high_value = _positive(high_price)
+    low_value = _positive(low_price)
+    stop = _positive(getattr(position, "stop", None))
+    target = _positive(getattr(position, "target", None))
+    side = str(getattr(position, "side", "")).lower()
+    if (None in (open_value, high_value, low_value, stop, target)
+            or side not in {"long", "short"}
+            or low_value > high_value
+            or not low_value <= open_value <= high_value):
+        return {"status": "invalid_data", "reason": "Invalid completed OHLC bar or position levels.", "price": None}
+
+    if side == "long":
+        stop_hit = low_value <= stop
+        target_hit = high_value >= target
+        if stop_hit:
+            return {"status": "exit", "reason": "stop", "price": min(open_value, stop)}
+        if target_hit:
+            return {"status": "exit", "reason": "target", "price": max(open_value, target)}
+    else:
+        stop_hit = high_value >= stop
+        target_hit = low_value <= target
+        if stop_hit:
+            return {"status": "exit", "reason": "stop", "price": max(open_value, stop)}
+        if target_hit:
+            return {"status": "exit", "reason": "target", "price": min(open_value, target)}
+    return {"status": "no_exit", "reason": None, "price": None}

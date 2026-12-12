@@ -47,8 +47,15 @@ class Settings:
         ))
 
     def validate(self):
-        if os.getenv("RENDER","").lower()=="true" and len(self.api_access_token) < 32:
+        on_render = os.getenv("RENDER","").lower()=="true"
+        if on_render and len(self.api_access_token) < 32:
             raise RuntimeError("Set API_ACCESS_TOKEN to a random secret of at least 32 characters in the hosting service.")
+        if on_render and (not self.supabase_url or not self.supabase_secret_key):
+            raise RuntimeError("Render paper trading requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY for durable state and event history.")
+        if on_render and not self.bot_autorun:
+            raise RuntimeError("Render automation requires BOT_AUTORUN=true; pause entries from the dashboard instead.")
+        if on_render and self.ai_daily_review_enabled and not self.gemini_api_keys:
+            raise RuntimeError("AI_DAILY_REVIEW_ENABLED=true requires at least one GEMINI_API_KEY on Render.")
         if self.api_access_token and len(self.api_access_token) < 32:
             raise ValueError("API_ACCESS_TOKEN must contain at least 32 characters.")
         if not self.paper_mode or self.live_trading_enabled:

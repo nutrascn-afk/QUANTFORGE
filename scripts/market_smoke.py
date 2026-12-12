@@ -9,7 +9,7 @@ from backend.indicators import validate_ohlcv
 from backend.strategies import generate_all_signals
 from backend.backtest import run_backtest
 
-checks=[("BTC/USD","crypto"),("SPY","stock")]
+checks=[("BTC/USD","crypto"),("EURUSD=X","forex"),("AAPL","stock"),("SPY","etf"),("GC=F","commodity"),("^GSPC","index")]
 provider=MarketData()
 for symbol,market in checks:
     frame=validate_ohlcv(provider.candles(symbol,market,"1h",120))

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
-from backend.position_intelligence import assess_position
+from backend.position_intelligence import assess_position, resolve_bar_exit
 from backend.paper import PaperBroker
 
 
@@ -119,3 +119,41 @@ def test_legacy_breakeven_stop_with_unknown_initial_risk_still_trails_safely():
     result = assess_position(legacy, 110.0, atr_value=2.0)
     assert result["r_multiple"] is None
     assert result["proposed_stop"] == 106.0
+
+
+
+def test_long_stop_is_detected_when_only_intrabar_low_touches_it():
+    result = resolve_bar_exit(position(), 100, 110, 89)
+    assert result == {"status": "exit", "reason": "stop", "price": 90.0}
+
+
+def test_long_target_is_detected_when_only_intrabar_high_touches_it():
+    result = resolve_bar_exit(position(), 100, 131, 95)
+    assert result == {"status": "exit", "reason": "target", "price": 130.0}
+
+
+def test_gap_through_long_stop_uses_worse_open_price():
+    result = resolve_bar_exit(position(), 85, 92, 80)
+    assert result == {"status": "exit", "reason": "stop", "price": 85.0}
+
+
+def test_short_stop_and_target_are_mirrored():
+    short = position(side="short", stop=110, best=100)
+    stop = resolve_bar_exit(short, 100, 112, 95)
+    target = resolve_bar_exit(short, 100, 105, 69)
+    assert stop == {"status": "exit", "reason": "stop", "price": 110.0}
+    assert target == {"status": "exit", "reason": "target", "price": 70.0}
+
+
+def test_stop_wins_when_stop_and_target_are_both_touched_in_one_bar():
+    long = resolve_bar_exit(position(), 100, 135, 85)
+    short = resolve_bar_exit(position(side="short", stop=110, best=100), 100, 115, 65)
+    assert long == {"status": "exit", "reason": "stop", "price": 90.0}
+    assert short == {"status": "exit", "reason": "stop", "price": 110.0}
+
+
+def test_invalid_ohlc_never_triggers_an_exit():
+    for values in ((100, 95, 105), (0, 110, 90), (100, float("nan"), 90)):
+        result = resolve_bar_exit(position(), *values)
+        assert result["status"] == "invalid_data"
+        assert result["price"] is None
