@@ -3,13 +3,15 @@ from .indicators import validate_ohlcv,ema,rsi,atr
 
 def run_backtest(frame,initial_balance=10000,fee_rate=.001,spread_bps=2,slippage_bps=3,risk_fraction=.005,
                  fast_period=20,slow_period=50,rsi_long_min=45,rsi_long_max=72,
-                 rsi_short_min=28,rsi_short_max=55,stop_atr=2.0,reward_r=3.0):
+                 rsi_short_min=28,rsi_short_max=55,stop_atr=2.0,reward_r=3.0,
+                 evaluation_start=0):
     data=validate_ohlcv(frame); close=data.close
     fast,slow=ema(close,int(fast_period)),ema(close,int(slow_period))
     mom,vol=rsi(close),atr(data)
     cash=float(initial_balance); qty=0.; side=None; entry=stop=target=0.; entry_fee=0.; equity=[]; trades=[]
     cost=(spread_bps+slippage_bps)/10000
-    for i in range(2,len(data)):
+    start_index=max(2,min(int(evaluation_start),len(data)-1))
+    for i in range(start_index,len(data)):
         px=float(close.iloc[i]); prev=i-1
         if qty==0 and pd.notna(fast.iloc[prev]) and pd.notna(slow.iloc[prev]) and pd.notna(vol.iloc[prev]):
             up=fast.iloc[prev]>slow.iloc[prev] and fast.iloc[prev-1]<=slow.iloc[prev-1]
