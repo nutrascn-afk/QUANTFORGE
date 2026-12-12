@@ -84,7 +84,7 @@ def test_provider_reported_empty_request_window_preempts_next_call():
     try:
         manager.reserve("groq", "model", 100)
     except AIQuotaExceeded as exc:
-        assert "provider-reported request window is exhausted" in str(exc)
+        assert "15% safety reserve" in str(exc)
     else:
         raise AssertionError("provider-reported exhausted request window should block")
 
