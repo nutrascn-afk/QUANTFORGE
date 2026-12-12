@@ -33,6 +33,12 @@ def _parse_report(report: Any) -> tuple[str | None, str | None]:
             return None, "invalid_json"
     if not isinstance(payload, dict):
         return None, "invalid_schema"
+    if (not isinstance(payload.get("assessment"), str)
+            or not payload["assessment"].strip()
+            or not isinstance(payload.get("strongest_evidence"), str)
+            or not isinstance(payload.get("main_risks"), list)
+            or not isinstance(payload.get("missing_information"), list)):
+        return None, "invalid_schema"
     verdict = str(payload.get("verdict", "")).strip().lower()
     if verdict not in _ALLOWED_VERDICTS:
         return None, "invalid_verdict"
