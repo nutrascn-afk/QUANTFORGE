@@ -408,10 +408,16 @@ def predictive_direction_model(frame, horizon=5):
     ],axis=1).max(axis=1)
     atr_value=float(true_range.rolling(14).mean().iloc[-1])
     atr_value=atr_value if math.isfinite(atr_value) and atr_value>0 else max(latest_close*0.005,1e-12)
-    support=float(low.iloc[:-1].tail(20).min()) if len(low)>20 else float(low.min())
-    resistance=float(high.iloc[:-1].tail(20).max()) if len(high)>20 else float(high.max())
-    invalidation=(max(support,latest_close-1.5*atr_value) if probability>=.5
-                  else min(resistance,latest_close+1.5*atr_value))
+    support_window=low.iloc[:-1].tail(20)
+    resistance_window=high.iloc[:-1].tail(20)
+    support=float(support_window.min()) if len(support_window) else float(low.min())
+    resistance=float(resistance_window.max()) if len(resistance_window) else float(high.max())
+    supports_below=support_window[support_window<latest_close]
+    resistances_above=resistance_window[resistance_window>latest_close]
+    nearest_support=float(supports_below.max()) if len(supports_below) else latest_close-1.5*atr_value
+    nearest_resistance=float(resistances_above.min()) if len(resistances_above) else latest_close+1.5*atr_value
+    invalidation=(max(nearest_support,latest_close-1.5*atr_value) if probability>=.5
+                  else min(nearest_resistance,latest_close+1.5*atr_value))
     interval_width=q90-q10
     uncertainty_atr=abs(interval_width*latest_close)/atr_value
     uncertainty_label="high" if uncertainty_atr>=4 else "moderate" if uncertainty_atr>=2 else "contained"
