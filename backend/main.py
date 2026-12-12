@@ -26,7 +26,7 @@ from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify, configure_webhook, verify_webhook_secret
-from .agent_telemetry import compact_agent_payload
+from .agent_telemetry import compact_agent_payload, agent_health_status, build_agent_record
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
@@ -84,14 +84,6 @@ def market_data_freshness(as_of, timeframe, now=None):
     return {"age_seconds": round(age, 1), "max_age_seconds": maximum, "stale": age > maximum}
 
 
-def agent_health_status(last_status):
-    if last_status in {"idle", "insufficient_data"}:
-        return "idle"
-    healthy = {"complete", "historical_conditional_statistics", "proxy_only",
-               "estimated", "indicative_only", "small_sample", "throttled",
-               "normal", "blocked"}
-    return "active" if last_status in healthy else "degraded"
-
 def record_agent_run(stage, item, market, timeframe, run_ts=None):
     agent_id = stage.get("agent")
     if not agent_id:
@@ -100,29 +92,37 @@ def record_agent_run(stage, item, market, timeframe, run_ts=None):
     output = stage.get("result")
     if output is None:
         output = stage.get("detail", "")
-    agent_last_runs[agent_id] = {
-        "status": status,
-        "health": agent_health_status(status),
-        "detail": str(stage.get("detail", ""))[:320],
-        "ts": run_ts or datetime.now(timezone.utc).isoformat(),
-        "input": {
-            "symbol": item.get("symbol"),
-            "market": market,
-            "timeframe": timeframe,
-            "data_as_of": item.get("data_as_of"),
-            "provider": item.get("data_provider"),
-        },
-        "output": compact_agent_payload(output),
-        "error": (str(stage.get("detail", ""))[:320]
-                  if status in {"error", "failed"} else None),
-    }
+    with research_lock:
+        agent_last_runs[agent_id] = build_agent_record(
+            status=status,
+            detail=stage.get("detail", ""),
+            run_ts=run_ts,
+            input_data={
+                "symbol": item.get("symbol"),
+                "market": market,
+                "timeframe": timeframe,
+                "data_as_of": item.get("data_as_of"),
+                "provider": item.get("data_provider"),
+            },
+            output=output,
+            error=(str(stage.get("detail", ""))[:320]
+                   if status in {"error", "failed"} else None),
+        )
 
 
+def record_external_agent_run(agent_id, status, detail="", output=None, error=None,
+                              input_data=None, duration_ms=None):
+    """Record on-demand AI/provider runs using the same bounded telemetry schema."""
+    with research_lock:
+        agent_last_runs[agent_id] = build_agent_record(
+            status=status, detail=detail, input_data=input_data,
+            output=output, error=error, duration_ms=duration_ms,
+        )
 def restore_agent_telemetry():
     import json
-    for event in reversed(store.recent(200)):
-        if event.get("kind") != "scan":
-            continue
+    # Rebuild deterministic agent state from recent scans and on-demand AI events.
+    for event in reversed(store.recent(500)):
+        kind = event.get("kind")
         payload = event.get("payload") or {}
         if isinstance(payload, str):
             try:
@@ -131,15 +131,51 @@ def restore_agent_telemetry():
                 continue
         if not isinstance(payload, dict):
             continue
-        for item in payload.get("results", []):
-            if not isinstance(item, dict):
-                continue
-            for stage in item.get("pipeline", []):
-                if isinstance(stage, dict):
-                    record_agent_run(stage, item, payload.get("market"),
-                                     payload.get("timeframe"), event.get("ts"))
-
-
+        if kind == "scan":
+            for item in payload.get("results", []):
+                if not isinstance(item, dict):
+                    continue
+                for stage in item.get("pipeline", []):
+                    if isinstance(stage, dict):
+                        record_agent_run(stage, item, payload.get("market"),
+                                         payload.get("timeframe"), event.get("ts"))
+        elif kind == "ai_committee_review":
+            reviews = payload.get("reviews") or []
+            completed = sum(1 for item in reviews
+                            if isinstance(item, dict) and item.get("status") == "complete")
+            total = len(reviews) or 3
+            status = "complete" if completed == total else "partial" if completed else "error"
+            record_external_agent_run(
+                "ai_decision_support", status,
+                f"{completed}/{total} Gemini committee perspectives completed (restored).",
+                {"completed": completed, "total": total},
+                error="One or more Gemini perspectives failed." if completed < total else None,
+                run_ts=event.get("ts"),
+            )
+            providers = payload.get("independent_reviews") or {}
+            for key, agent_id in (("groq", "ai_groq_reviewer"),
+                                  ("openrouter", "ai_openrouter_reviewer")):
+                provider = providers.get(key) or {}
+                provider_status_value = provider.get("status", "not_configured")
+                if provider_status_value != "not_configured":
+                    record_external_agent_run(
+                        agent_id, provider_status_value,
+                        f"{key.title()} reviewer: {provider_status_value}.",
+                        provider,
+                        error=provider.get("error"),
+                        run_ts=event.get("ts"),
+                    )
+        elif kind == "ai_decision_support":
+            record_external_agent_run(
+                "ai_decision_support", "complete", "Gemini decision-support review completed.",
+                payload, run_ts=event.get("ts"),
+            )
+        elif kind in {"ai_committee_review_error", "ai_decision_support_error"}:
+            record_external_agent_run(
+                "ai_decision_support", "error", "Gemini review failed.",
+                error=str(payload.get("error") or "Gemini review failed."),
+                run_ts=event.get("ts"),
+            )
 def persist_broker_state():
     if not cloud_store.enabled: return False
     try:
@@ -775,22 +811,33 @@ def agent_status():
     for agent_id,name,mode in AGENT_ROSTER:
         last=last_runs.get(agent_id)
         if agent_id=="ai_decision_support":
-            status="configured" if settings.gemini_api_keys else "not_configured"
+            configured=bool(settings.gemini_api_keys)
         elif agent_id=="ai_groq_reviewer":
-            status="configured" if settings.groq_api_key else "not_configured"
+            configured=bool(settings.groq_api_key)
         elif agent_id=="ai_openrouter_reviewer":
-            status="configured" if settings.openrouter_api_key else "not_configured"
-        elif not last:
-            status="idle"
+            configured=bool(settings.openrouter_api_key)
         else:
-            status=agent_health_status(last.get("status"))
-        agents.append({"id":agent_id,"name":name,"status":status,"health":status,
-                       "mode":mode,"last_run":last.get("ts") if last else None,
+            configured=True
+        if last:
+            status=last.get("health","degraded")
+            health=status
+        else:
+            status="idle" if configured else "not_configured"
+            health=status
+        agents.append({"id":agent_id,"name":name,"status":status,"health":health,
+                       "configured":configured,"mode":mode,
+                       "last_run":last.get("ts") if last else None,
+                       "last_status":last.get("status") if last else None,
                        "last_detail":last.get("detail") if last else None,
                        "last_input":last.get("input") if last else None,
                        "last_output":last.get("output") if last else None,
-                       "last_error":last.get("error") if last else None})
-    return {"total":len(agents),"agents":agents,
+                       "last_error":last.get("error") if last else None,
+                       "duration_ms":last.get("duration_ms") if last else None})
+    counts={"active":sum(a["status"]=="active" for a in agents),
+            "idle":sum(a["status"]=="idle" for a in agents),
+            "degraded":sum(a["status"]=="degraded" for a in agents),
+            "not_configured":sum(a["status"]=="not_configured" for a in agents)}
+    return {"total":len(agents),"agents":agents,"counts":counts,
         "configured_gemini_keys":len(settings.gemini_api_keys),
         "safety":"paper-only; unavailable data is reported explicitly; broker risk controls remain authoritative"}
 
@@ -814,9 +861,29 @@ async def ai_committee(req:DecisionSupportRequest):
             "Gemini aporta tres perspectivas de un único proveedor; Groq y OpenRouter solo cuentan si responden correctamente."
         )
         result["decision_recorded_at"]=datetime.now(timezone.utc).isoformat()
+        reviews=result.get("reviews") or []
+        completed=sum(1 for item in reviews if item.get("status")=="complete")
+        total=len(reviews) or 3
+        gemini_status="complete" if completed==total else "partial" if completed else "error"
+        record_external_agent_run("ai_decision_support",gemini_status,
+            f"{completed}/{total} Gemini committee perspectives completed.",
+            {"reviews":reviews,"model":result.get("model")},
+            error="One or more Gemini perspectives failed." if completed<total else None,
+            input_data={"signal_count":len(req.signals)})
+        for key,agent_id in (("groq","ai_groq_reviewer"),("openrouter","ai_openrouter_reviewer")):
+            provider=result["independent_reviews"].get(key) or {}
+            provider_status_value=provider.get("status","not_configured")
+            if provider_status_value!="not_configured":
+                record_external_agent_run(agent_id,provider_status_value,
+                    f"{key.title()} independent review: {provider_status_value}.",
+                    provider,error=provider.get("error"),
+                    input_data={"signal_count":len(req.signals)},
+                    duration_ms=provider.get("latency_ms"))
         store.log("ai_committee_review",result)
         return result
     except Exception as exc:
+        record_external_agent_run("ai_decision_support","error","Gemini committee review failed.",
+            error=str(exc),input_data={"signal_count":len(req.signals)})
         store.log("ai_committee_review_error",{"error":str(exc)})
         raise HTTPException(502,"Gemini committee review failed. Check service logs and API quota.")
 
@@ -869,9 +936,13 @@ async def ai_decision_support(req:DecisionSupportRequest):
  if not req.signals:raise HTTPException(400,"At least one candidate signal is required.")
  try:
   result=await gemini_decision_support(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
+  record_external_agent_run("ai_decision_support","complete","Gemini decision-support review completed.",
+      result,input_data={"signal_count":len(req.signals)})
   store.log("ai_decision_support",result)
   return result
  except Exception as exc:
+  record_external_agent_run("ai_decision_support","error","Gemini decision-support review failed.",
+      error=str(exc),input_data={"signal_count":len(req.signals)})
   store.log("ai_decision_support_error",{"error":str(exc)})
   raise HTTPException(502,"Gemini Decision Support failed. Check service logs and API quota.")
 
