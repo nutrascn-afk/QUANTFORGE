@@ -213,3 +213,27 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
 
     models = asyncio.run(providers.openrouter_free_models("test-key"))
     assert models == ["vendor/free-model:free"]
+
+
+def test_openrouter_empty_router_choices_triggers_free_model_fallback(monkeypatch):
+    attempts = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        if model == "openrouter/free":
+            raise RuntimeError("provider returned no choices")
+        return {"status": "complete", "provider": provider, "model": model, "report": "review"}
+
+    async def fake_models(_key, limit=3):
+        return ["vendor/model-a:free"][:limit]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "complete"
+    assert result["fallback_used"] is True
+    assert attempts == ["openrouter/free", "vendor/model-a:free"]
