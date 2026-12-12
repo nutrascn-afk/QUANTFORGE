@@ -21,6 +21,7 @@ from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
+from .ai_committee import aggregate_ai_committee
 from .ai_providers import run_independent_reviews,provider_status,configure_quota_manager as configure_provider_quota_manager,openrouter_key_status
 from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
     record_and_resolve_forecasts,evaluate_forecast_history)
@@ -532,15 +533,20 @@ async def run_automatic_ai_review(cycle):
             "gemini":{"status":"not_configured"},"providers":{}}
     if settings.gemini_api_keys:
         try:
-            gemini=await gemini_decision_support(signals,context,settings.gemini_model,settings.gemini_api_keys)
-            result["gemini"]={"status":"complete","model":settings.gemini_model,"report":gemini}
-            record_external_agent_run("ai_decision_support","complete",
-                "Automatic Gemini review of risk-approved multi-market candidates.",
+            gemini=await gemini_committee_review(
+                signals,context,settings.gemini_model,settings.gemini_api_keys)
+            result["gemini"]={
+                "status":"complete" if gemini.get("completed_reviews")==gemini.get("committee_size")
+                         else "partial",
+                **gemini,
+            }
+            record_external_agent_run("ai_decision_support",result["gemini"]["status"],
+                f"{gemini.get('completed_reviews',0)}/{gemini.get('committee_size',3)} automatic Gemini committee perspectives completed.",
                 gemini,input_data={"signal_count":len(signals)})
         except Exception as exc:
             result["gemini"]={"status":"error","error":type(exc).__name__}
             record_external_agent_run("ai_decision_support","error",
-                "Automatic Gemini review failed.",error=type(exc).__name__,
+                "Automatic Gemini committee review failed.",error=type(exc).__name__,
                 input_data={"signal_count":len(signals)})
     independent=await run_independent_reviews(
         signals,context,settings.groq_api_key,settings.groq_model,
@@ -555,8 +561,17 @@ async def run_automatic_ai_review(cycle):
                 provider,error=provider.get("error"),
                 input_data={"signal_count":len(signals)},
                 duration_ms=provider.get("latency_ms"))
+    result["decision_intelligence"]=build_decision_intelligence(signals,context)
+    result["committee_consensus"]=aggregate_ai_committee(
+        result.get("gemini"),result.get("providers"))
+    result["decision_intelligence"]["safety"]["independent_provider_count"]=(
+        result["committee_consensus"]["provider_count"])
+    result["decision_intelligence"]["safety"]["committee_consensus_is_advisory"]=True
+    result["decision_intelligence"]["safety"]["risk_override"]=False
     store.log("ai_auto_committee_review",result)
     return {"status":"completed","gemini_status":result["gemini"]["status"],
+            "committee_consensus":result["committee_consensus"]["consensus"],
+            "review_coverage":result["committee_consensus"]["status"],
             "providers":{key:value.get("status") for key,value in result["providers"].items()}}
 
 
@@ -1175,6 +1190,8 @@ async def ai_committee(req:DecisionSupportRequest):
             settings.openrouter_api_key,settings.openrouter_model)
         result["independent_reviews"]=independent["providers"]
         result["successful_independent_providers"]=independent["successful_independent_providers"]
+        result["committee_consensus"]=aggregate_ai_committee(
+            result,result.get("independent_reviews"))
         result["decision_intelligence"]["safety"]["independent_provider_count"]=1+independent["successful_independent_providers"]
         result["decision_intelligence"]["safety"]["independent_provider_note"]=(
             "Gemini aporta tres perspectivas de un único proveedor; Groq y OpenRouter solo cuentan si responden correctamente."
