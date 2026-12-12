@@ -28,7 +28,7 @@ from .backtest import run_backtest
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
-from .learning import analyse_closed_trades,shadow_champion_decision
+from .learning import analyse_closed_trades,detect_market_regime_drift,shadow_champion_decision
 from .telegram import notify, configure_webhook, verify_webhook_secret
 from .agent_telemetry import agent_health_status, build_agent_record
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
@@ -283,7 +283,32 @@ def learning_report():
             if isinstance(payload,dict):trades.append({**payload,"closed_at":event.get("ts")})
         except (TypeError,ValueError):
             continue
-    return analyse_closed_trades(trades,minimum_group=5,window=10)
+    report=analyse_closed_trades(trades,minimum_group=5,window=10)
+    with research_lock:
+        frames=dict(latest_research_frames)
+        metadata=dict(latest_research)
+    regimes=[]
+    for symbol,frame in frames.items():
+        meta=metadata.get(symbol,{})
+        try:
+            as_of=completed_bar_as_of(frame)
+            freshness=market_data_freshness(as_of,meta.get("timeframe",settings.scan_timeframe))
+            if freshness["stale"]:
+                regimes.append({"symbol":symbol,"status":"stale_data","age_seconds":freshness["age_seconds"]})
+                continue
+            regime=detect_market_regime_drift(frame,symbol)
+            regime["data_as_of"]=as_of.isoformat() if hasattr(as_of,"isoformat") else str(as_of)
+            regimes.append(regime)
+        except (TypeError,ValueError,KeyError):
+            regimes.append({"symbol":symbol,"status":"invalid_data"})
+    report["market_regime_changes"]=regimes
+    report["market_regime_summary"]={
+        "symbols_observed":len(regimes),
+        "symbols_with_shift":sum(1 for item in regimes if item.get("status") in {
+            "volatility_expansion","volatility_compression","directional_behavior_shift"}),
+        "stale_or_unavailable":sum(1 for item in regimes if item.get("status") in {"stale_data","insufficient_data","invalid_data"}),
+    }
+    return report
 
 
 async def run_ai_experiment_cycle():
