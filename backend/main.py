@@ -1225,6 +1225,18 @@ async def ai_quota_status():
         "model":settings.openrouter_model,
         "account":await openrouter_key_status(settings.openrouter_api_key),
     })
+    last_auto_review=next((event for event in store.recent(200)
+        if event.get("kind")=="ai_auto_committee_review"),None)
+    try:
+        auto_interval=max(900,min(86400,int(os.getenv("AI_AUTO_REVIEW_INTERVAL_SECONDS","1800"))))
+    except (TypeError,ValueError):
+        auto_interval=1800
+    result["automation"]={
+        "enabled":os.getenv("AI_AUTO_REVIEW_ENABLED","true").lower() in {"1","true","yes","on"},
+        "interval_seconds":auto_interval,
+        "last_run":last_auto_review.get("ts") if last_auto_review else None,
+        "policy":"Fresh, risk-approved signals only; advisory reviews never authorize or execute trades.",
+    }
     return result
 
 
@@ -1234,7 +1246,7 @@ def ai_decision_memory(limit:int=Query(default=50,ge=1,le=200)):
     rows=store.recent(1000)
     selected=[]
     for event in rows:
-        if event.get("kind") not in {"ai_committee_review","ai_decision_support","ai_daily_review"}:
+        if event.get("kind") not in {"ai_committee_review","ai_auto_committee_review","ai_decision_support","ai_daily_review"}:
             continue
         payload=event.get("payload") or {}
         if isinstance(payload,str):
