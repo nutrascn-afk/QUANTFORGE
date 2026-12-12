@@ -9,3 +9,65 @@ def test_strategy_ensemble_returns_list_for_valid_data():
  result=generate_all_signals(frame,"TEST")
  assert isinstance(result,list)
  assert all(s.symbol=="TEST" for s in result)
+
+
+from backend.strategy import Signal
+from backend.strategies import rank_strategy_candidates, route_signals
+
+
+def _signal(strategy, side="long", confidence=0.7, rr=2.0):
+    price=100.0
+    risk=2.0
+    reward=risk*rr
+    return Signal("TEST",side,price,
+                  price-risk if side=="long" else price+risk,
+                  price+reward if side=="long" else price-reward,
+                  confidence,strategy,"synthetic test candidate")
+
+
+def test_sideways_regime_prioritizes_mean_reversion_over_trend():
+    mean=_signal("MEAN_REVERSION_BB_RSI",confidence=0.68)
+    trend=_signal("TREND_EMA_RSI",confidence=0.80,rr=2.0)
+    ranked,report=rank_strategy_candidates([trend,mean],"sideways","stable",0.9)
+    assert ranked[0].strategy=="MEAN_REVERSION_BB_RSI"
+    assert report["ranked_candidates"][0]["selected"] is True
+    assert "sideways" in report["ranked_candidates"][0]["rationale"][0]
+
+
+def test_bullish_regime_penalizes_opposing_direction():
+    aligned=_signal("MOMENTUM_ROC_EMA","long",0.70)
+    opposing=_signal("MOMENTUM_ROC_EMA","short",0.85)
+    ranked=route_signals([opposing,aligned],"bullish","stable",0.95)
+    assert ranked[0] is aligned
+
+
+def test_expanding_volatility_prefers_breakout_when_quality_is_comparable():
+    breakout=_signal("DONCHIAN_BREAKOUT","long",0.70)
+    momentum=_signal("MOMENTUM_ROC_EMA","long",0.70)
+    ranked,report=rank_strategy_candidates([momentum,breakout],"bullish","expanding",0.9)
+    assert ranked[0] is breakout
+    assert "breakout favored" in report["ranked_candidates"][0]["rationale"][0]
+
+
+def test_invalid_stop_target_geometry_is_rejected():
+    valid=_signal("TREND_EMA_RSI")
+    invalid=Signal("TEST","long",100,101,110,0.99,"INVALID","stop above long entry")
+    ranked,report=rank_strategy_candidates([invalid,valid],"unknown","stable",0)
+    assert ranked==[valid]
+    assert report["valid_candidate_count"]==1
+
+
+def test_low_confidence_regime_falls_back_to_neutral_ranking():
+    first=_signal("TREND_EMA_RSI","long",0.75)
+    second=_signal("MEAN_REVERSION_BB_RSI","long",0.60)
+    ranked,report=rank_strategy_candidates([second,first],"bullish","stable",0.1)
+    assert ranked[0] is first
+    assert report["regime"]=="unknown"
+    assert report["regime_confidence"]==0.0
+
+
+def test_router_reports_risk_reward_and_never_promotes_research_only_strategies():
+    candidate=_signal("MEAN_REVERSION_BB_RSI",confidence=0.7,rr=2.5)
+    _,report=rank_strategy_candidates([candidate],"sideways","contracting",0.8)
+    assert report["ranked_candidates"][0]["risk_reward_ratio"]==2.5
+    assert "Pairs" in report["execution_scope"]

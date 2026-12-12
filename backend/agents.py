@@ -1,6 +1,6 @@
 """Twenty-role QUANTFORGE decision pipeline. Data-limited agents report unavailable instead of inventing inputs."""
 from .gemini_client import generate_content
-from .strategies import generate_all_signals, route_signals
+from .strategies import generate_all_signals, rank_strategy_candidates
 from .specialists import (market_regime, anomaly_detection, correlation_analysis,
     news_analysis, sentiment_analysis, position_supervisor)
 from .portfolio_budget import dynamic_risk_budget
@@ -59,13 +59,17 @@ class AgentPipeline:
         scenarios=safe_call("historical_scenarios",lambda:historical_scenario_analysis(frame),
             {"status":"error","scenarios":[]})
         signals=safe_call("strategy_ensemble",lambda:generate_all_signals(frame,symbol),[])
-        routed=safe_call("strategy_ensemble",
-            lambda:route_signals(signals,regime.get("regime","unknown"),
-                                 volatility.get("volatility_regime","stable")),[])
-        selected=max(routed,key=lambda item:item.confidence) if routed else None
+        routed,router_report=safe_call("strategy_ensemble",
+            lambda:rank_strategy_candidates(
+                signals,regime.get("regime","unknown"),
+                volatility.get("volatility_regime","stable"),
+                regime.get("confidence",0.0)),
+            ([],{"status":"error","ranked_candidates":[],"detail":"Strategy ranking unavailable."}))
+        selected=routed[0] if routed else None
 
         add_stage("strategy_ensemble","complete",
-                  f"{len(signals)} candidates; {len(routed)} passed regime router")
+                  f"{len(signals)} candidates; {len(routed)} valid and ranked for regime fit",
+                  router_report)
         risk_stage=add_stage("risk_review","complete",
                              "Hard broker limits remain authoritative.")
         add_stage("market_regime",regime.get("status","unknown"),
@@ -213,6 +217,7 @@ class AgentPipeline:
             "agent_errors":agent_errors,
             "specialist_gate":{"allowed":not gate_reasons,"reasons":gate_reasons,
                 "detail":"Specialist safety gate passed." if not gate_reasons else "Specialist safety gate blocked this entry."},
+            "strategy_router":router_report,
             "specialists":{"market_regime":regime,"anomaly_detection":anomaly,
                 "correlation_analysis":correlations,"news_analysis":news,"sentiment_analysis":sentiment,
                 "position_supervisor":supervision,"liquidity":liquidity,"volatility_forecast":volatility,
