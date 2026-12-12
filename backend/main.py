@@ -969,7 +969,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    with broker_lock:
     position=broker.positions.get(symbol)
     open_positions_snapshot=dict(broker.positions)
-    trade_history_snapshot=list(broker.trades)
+    # Trade review only uses the most recent 100 records; avoid copying lifetime history.
+    trade_history_snapshot=list(broker.trades[-100:])
    order_book=None
    if market=="crypto":
     try:order_book=market_data.order_book(symbol,market,20)
