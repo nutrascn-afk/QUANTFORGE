@@ -300,6 +300,7 @@ def scan_all_markets():
                 "requested":len(symbols),
                 "scanned":len(rows),
                 "errors":sum(1 for row in rows if row.get("status")=="error"),
+                "degraded":sum(1 for row in rows if row.get("status")=="degraded"),
                 "stale":sum(1 for row in rows if row.get("status")=="stale_data"),
             })
         except Exception as exc:
@@ -314,6 +315,7 @@ def scan_all_markets():
         "total_requested":sum(item["requested"] for item in market_summaries),
         "total_scanned":sum(item["scanned"] for item in market_summaries),
         "total_errors":sum(item["errors"] for item in market_summaries),
+        "total_degraded":sum(item.get("degraded",0) for item in market_summaries),
         "total_stale":sum(item.get("stale",0) for item in market_summaries),
     }
     store.log("auto_scan_cycle",summary)
@@ -1097,6 +1099,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
         "data_age_seconds":freshness["age_seconds"],
         "selected_signal":analysis.get("selected_signal"),
         "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
+        "agent_errors":analysis.get("agent_errors",{}),
         "gate":analysis.get("specialist_gate",{})}
     latest_research_frames[symbol]=frame
     while len(latest_research) > MAX_RESEARCH_CACHE_SYMBOLS:
@@ -1106,7 +1109,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
     supervisor_closed=False
    closed=None
    selected=analysis["selected_signal"]
-   item={**analysis,"status":"error" if analysis.get("error") else "ok",
+   item={**analysis,"status":("error" if analysis.get("error") else "degraded" if analysis.get("agent_errors") else "ok"),
        "data_provider":frame.attrs.get("provider","unknown"),"closed_position":None}
    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
    with broker_lock:
