@@ -185,7 +185,23 @@ def rank_strategy_candidates(signals, regime="unknown", volatility_regime="stabl
     return [row["signal"] for row in rows],report
 
 
-def route_signals(signals, regime="unknown", volatility_regime="stable",
-                  regime_confidence=0.0):
-    """Return valid candidates in adaptive rank order; never manufacture a signal."""
-    return rank_strategy_candidates(signals,regime,volatility_regime,regime_confidence)[0]
+def route_signals(signals, regime="unknown", volatility_regime="stable"):
+    """Compatibility filter for regime eligibility, followed by deterministic ranking."""
+    if not signals:
+        return []
+    regime=str(regime or "unknown").lower()
+    if regime=="sideways":
+        preferred=[s for s in signals if _strategy_family(s)=="mean_reversion"]
+    elif regime=="bullish":
+        preferred=[s for s in signals if s.side=="long" and
+                   _strategy_family(s) in {"trend","breakout","momentum"}]
+    elif regime=="bearish":
+        preferred=[s for s in signals if s.side=="short" and
+                   _strategy_family(s) in {"trend","breakout","momentum"}]
+    else:
+        preferred=list(signals)
+    if volatility_regime=="expanding":
+        breakout=[s for s in preferred if _strategy_family(s)=="breakout"]
+        if breakout:
+            preferred=breakout
+    return rank_strategy_candidates(preferred,regime,volatility_regime,0.0)[0]
