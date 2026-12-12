@@ -11,6 +11,13 @@ import time
 from typing import Any
 
 import httpx
+from .ai_quota import AIQuotaExceeded
+
+_quota_manager = None
+
+def configure_quota_manager(manager):
+    global _quota_manager
+    _quota_manager = manager
 
 
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
@@ -77,12 +84,44 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
         "max_tokens": 900,
     }
     timeout = httpx.Timeout(25.0, connect=8.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(endpoint, headers=headers, json=body)
-        response.raise_for_status()
-        payload = response.json()
+    reserved = False
+    if _quota_manager:
+        _quota_manager.reserve(provider.lower(), model, body["max_tokens"])
+        reserved = True
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(endpoint, headers=headers, json=body)
+            response.raise_for_status()
+            payload = response.json()
+    except httpx.HTTPStatusError as exc:
+        if _quota_manager and reserved:
+            _quota_manager.record(provider.lower(), model,
+                "rate_limited" if exc.response.status_code == 429 else "error",
+                rate_limits={
+                    "retry_after_seconds": exc.response.headers.get("retry-after"),
+                    "requests_remaining": exc.response.headers.get("x-ratelimit-remaining-requests"),
+                    "tokens_remaining": exc.response.headers.get("x-ratelimit-remaining-tokens"),
+                    "requests_reset": exc.response.headers.get("x-ratelimit-reset-requests"),
+                    "tokens_reset": exc.response.headers.get("x-ratelimit-reset-tokens"),
+                }, error=f"HTTP {exc.response.status_code}", max_tokens=body["max_tokens"])
+            reserved = False
+        raise
+    except httpx.RequestError as exc:
+        if _quota_manager and reserved:
+            _quota_manager.record(provider.lower(), model, "error",
+                error=type(exc).__name__, max_tokens=body["max_tokens"])
+            reserved = False
+        raise
     report = _extract_text(payload)
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    if _quota_manager and reserved:
+        _quota_manager.record(provider.lower(), model, "success", usage,
+            rate_limits={
+                "requests_remaining": response.headers.get("x-ratelimit-remaining-requests") or response.headers.get("x-ratelimit-remaining"),
+                "tokens_remaining": response.headers.get("x-ratelimit-remaining-tokens"),
+                "requests_reset": response.headers.get("x-ratelimit-reset-requests"),
+                "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
+            }, max_tokens=body["max_tokens"])
     return {
         "status": "complete",
         "provider": provider,
@@ -102,6 +141,9 @@ async def _safe_review(provider: str, endpoint: str, api_key: str, model: str,
                        signals: list[dict], context: Any) -> dict:
     try:
         return await _review(provider, endpoint, api_key, model, signals, context)
+    except AIQuotaExceeded:
+        return {"status": "budget_exhausted", "provider": provider,
+                "error": "configured_daily_budget_or_provider_cooldown"}
     except httpx.HTTPStatusError as exc:
         return {"status": "error", "provider": provider,
                 "error": f"HTTP {exc.response.status_code}"}
