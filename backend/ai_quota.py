@@ -84,6 +84,10 @@ class AIQuotaManager:
                 tokens_left = int(reported_tokens) if reported_tokens is not None else None
             except (TypeError, ValueError):
                 tokens_left = None
+            if reported_age is not None and usage.get("provider_last_status") == "rate_limited":
+                retry_after = _duration_seconds(reported.get("retry_after_seconds")) or 60.0
+                if reported_age < retry_after:
+                    raise AIQuotaExceeded(f"{provider} is in a persisted provider cooldown; retry in about {max(1, int(retry_after-reported_age))}s.")
             if reported_age is not None and requests_left is not None and requests_left <= 0:
                 reset = _duration_seconds(reported.get("requests_reset")) or 60.0
                 if reported_age < reset:
@@ -150,6 +154,7 @@ class AIQuotaManager:
                 "tokens_today": usage["tokens"],
                 "provider_reported_limits": usage.get("provider_reported_limits") or {},
                 "provider_reported_at": usage.get("provider_reported_at"),
+                "provider_last_status": usage.get("provider_last_status"),
                 "configured_daily_request_cap": request_cap or None,
                 "configured_daily_token_cap": token_cap or None,
                 "request_budget_remaining": max(0, request_cap - usage["requests"]) if request_cap else None,
