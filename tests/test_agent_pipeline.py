@@ -102,7 +102,11 @@ def test_pipeline_emits_every_core_role_once_plus_advisory_slot():
     assert len(names) == 21
     assert len(names) == len(set(names))
     assert set(names) == expected
-    assert result["specialist_gate"]["allowed"] is False or result["risk_multiplier"] >= 0
+    by_name = {stage["agent"]: stage for stage in result["pipeline"]}
+    assert by_name["liquidity"]["status"] == "proxy_only"
+    assert by_name["execution_quality"]["status"] == "estimated"
+    assert by_name["trade_review"]["status"] == "insufficient_data"
+    assert by_name["order_flow"]["status"] == "unavailable"
 
 
 def test_critical_specialist_exception_is_isolated_and_fails_closed(monkeypatch):
