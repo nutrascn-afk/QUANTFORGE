@@ -147,7 +147,7 @@ def test_http_200_without_choices_is_not_counted_as_success(monkeypatch):
     monkeypatch.setattr(providers, "_quota_manager", manager)
     monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
 
-    with pytest.raises(RuntimeError, match="no choices"):
+    with pytest.raises(RuntimeError, match="no available free model"):
         asyncio.run(providers._review(
             "OpenRouter", providers.OPENROUTER_ENDPOINT, "test-key",
             "openrouter/free", [{"symbol": "LTC/USD"}], {},
@@ -157,3 +157,59 @@ def test_http_200_without_choices_is_not_counted_as_success(monkeypatch):
     assert len(manager.records) == 1
     assert manager.records[0][0] == "error"
     assert manager.records[0][1] is None
+
+def test_openrouter_retries_only_catalogued_free_fallback_models(monkeypatch):
+    attempts = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        if model == "openrouter/free":
+            raise providers.OpenRouterNoFreeModel("no available free model")
+        return {"status": "complete", "provider": provider, "model": model, "report": "review"}
+
+    async def fake_models(_key, limit=3):
+        return ["vendor/model-a:free", "vendor/model-b:free"][:limit]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "complete"
+    assert result["model"] == "vendor/model-a:free"
+    assert result["fallback_used"] is True
+    assert attempts == ["openrouter/free", "vendor/model-a:free"]
+
+
+def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [
+                {"id": "vendor/paid-model", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "vendor/free-model:free", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "vendor/not-free:free", "pricing": {"prompt": "0.000001", "completion": "0"}},
+            ]}
+
+    class Client:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            return Response()
+
+    providers._openrouter_free_models_cache.update({"checked_at": 0.0, "models": []})
+    monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
+
+    models = asyncio.run(providers.openrouter_free_models("test-key"))
+    assert models == ["vendor/free-model:free"]
