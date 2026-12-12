@@ -787,7 +787,7 @@ class AdviceRequest(BaseModel):
 
 class DecisionSupportRequest(BaseModel):
  signals:list[dict]
- context:str=""
+ context:str|dict=""
 
 class ExecutionSimulationRequest(BaseModel):
  symbol:str
