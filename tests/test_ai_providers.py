@@ -296,3 +296,75 @@ def test_openrouter_quota_exhaustion_stops_candidate_fallback(monkeypatch):
 
     assert result["status"] == "budget_exhausted"
     assert attempts == ["openrouter/free", "vendor/model-a:free"]
+
+def test_openrouter_upstream_429_fails_over_to_another_free_model(monkeypatch):
+    attempts = []
+
+    def upstream_429():
+        request = providers.httpx.Request("POST", providers.OPENROUTER_ENDPOINT)
+        response = providers.httpx.Response(
+            429,
+            request=request,
+            json={"error": {"message": "provider rate limit",
+                            "metadata": {"provider_code": 429, "provider_name": "example"}}},
+        )
+        return providers.httpx.HTTPStatusError("429", request=request, response=response)
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context,
+                          bypass_provider_cooldown=False):
+        attempts.append((model, bypass_provider_cooldown))
+        if model == "openrouter/free":
+            raise upstream_429()
+        return {"status": "complete", "provider": provider, "model": model, "report": "review"}
+
+    async def fake_models(_key, limit=3):
+        return ["vendor/model-a:free", "vendor/model-b:free"][:limit]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "complete"
+    assert result["fallback_reason"] == "upstream_rate_limit"
+    assert attempts == [("openrouter/free", False), ("vendor/model-a:free", True)]
+
+
+def test_openrouter_global_429_does_not_cycle_free_models(monkeypatch):
+    attempts = []
+    discoveries = []
+
+    def global_429():
+        request = providers.httpx.Request("POST", providers.OPENROUTER_ENDPOINT)
+        response = providers.httpx.Response(
+            429,
+            request=request,
+            headers={"X-RateLimit-Limit": "50", "X-RateLimit-Remaining": "0"},
+            json={"error": {"message": "free model daily limit reached",
+                            "metadata": {"error_type": "rate_limit_exceeded"}}},
+        )
+        return providers.httpx.HTTPStatusError("429", request=request, response=response)
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context,
+                          bypass_provider_cooldown=False):
+        attempts.append((model, bypass_provider_cooldown))
+        raise global_429()
+
+    async def fake_models(_key, limit=3):
+        discoveries.append(limit)
+        return ["vendor/model-a:free"]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "error"
+    assert result["error"] == "HTTP 429"
+    assert attempts == [("openrouter/free", False)]
+    assert discoveries == []
+
