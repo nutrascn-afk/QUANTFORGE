@@ -495,17 +495,19 @@ def scan_all_markets():
 
 def _automatic_ai_review_due(now=None):
     interval=max(900,min(86400,int(os.getenv("AI_AUTO_REVIEW_INTERVAL_SECONDS","1800"))))
-    for event in store.recent(200):
-        if event.get("kind")!="ai_auto_committee_review":
-            continue
-        try:
-            last=datetime.fromisoformat(str(event.get("ts")).replace("Z","+00:00"))
-            if last.tzinfo is None:
-                last=last.replace(tzinfo=timezone.utc)
-            return ((now or datetime.now(timezone.utc))-last).total_seconds() >= interval
-        except (TypeError,ValueError):
-            return True
-    return True
+    # Do not search only the last N arbitrary events: a busy scan can push the
+    # last committee review outside that window and accidentally bypass the
+    # provider quota interval. Query the latest event of this exact kind.
+    event=store.last_event("ai_auto_committee_review")
+    if not event:
+        return True
+    try:
+        last=datetime.fromisoformat(str(event.get("ts")).replace("Z","+00:00"))
+        if last.tzinfo is None:
+            last=last.replace(tzinfo=timezone.utc)
+        return ((now or datetime.now(timezone.utc))-last).total_seconds() >= interval
+    except (TypeError,ValueError):
+        return True
 
 
 async def run_automatic_ai_review(cycle):
@@ -1236,8 +1238,7 @@ async def ai_quota_status():
         "model":settings.openrouter_model,
         "account":await openrouter_key_status(settings.openrouter_api_key),
     })
-    last_auto_review=next((event for event in store.recent(200)
-        if event.get("kind")=="ai_auto_committee_review"),None)
+    last_auto_review=store.last_event("ai_auto_committee_review")
     try:
         auto_interval=max(900,min(86400,int(os.getenv("AI_AUTO_REVIEW_INTERVAL_SECONDS","1800"))))
     except (TypeError,ValueError):
