@@ -122,8 +122,11 @@ def record_external_agent_run(agent_id, status, detail="", output=None, error=No
         )
 def restore_agent_telemetry():
     import json
-    # Rebuild deterministic agent state from recent scans and on-demand AI events.
-    for event in reversed(store.recent(500)):
+    # Events are newest-first. Restore only the newest record per agent and stop
+    # once the roster is covered, avoiding a costly replay of every symbol/run.
+    restored = set()
+    roster_ids = {agent_id for agent_id, _, _ in AGENT_ROSTER}
+    for event in store.recent(200):
         kind = event.get("kind")
         payload = event.get("payload") or {}
         if isinstance(payload, str):
@@ -138,28 +141,36 @@ def restore_agent_telemetry():
                 if not isinstance(item, dict):
                     continue
                 for stage in item.get("pipeline", []):
-                    if isinstance(stage, dict):
-                        record_agent_run(stage, item, payload.get("market"),
-                                         payload.get("timeframe"), event.get("ts"))
+                    if not isinstance(stage, dict):
+                        continue
+                    agent_id = stage.get("agent")
+                    if not agent_id or agent_id in restored:
+                        continue
+                    record_agent_run(stage, item, payload.get("market"),
+                                     payload.get("timeframe"), event.get("ts"))
+                    if agent_id in agent_last_runs:
+                        restored.add(agent_id)
         elif kind == "ai_committee_review":
             reviews = payload.get("reviews") or []
             completed = sum(1 for item in reviews
                             if isinstance(item, dict) and item.get("status") == "complete")
             total = len(reviews) or 3
             status = "complete" if completed == total else "partial" if completed else "error"
-            record_external_agent_run(
-                "ai_decision_support", status,
-                f"{completed}/{total} Gemini committee perspectives completed (restored).",
-                {"completed": completed, "total": total},
-                error="One or more Gemini perspectives failed." if completed < total else None,
-                run_ts=event.get("ts"),
-            )
+            if "ai_decision_support" not in restored:
+                record_external_agent_run(
+                    "ai_decision_support", status,
+                    f"{completed}/{total} Gemini committee perspectives completed (restored).",
+                    {"completed": completed, "total": total},
+                    error="One or more Gemini perspectives failed." if completed < total else None,
+                    run_ts=event.get("ts"),
+                )
+                restored.add("ai_decision_support")
             providers = payload.get("independent_reviews") or {}
             for key, agent_id in (("groq", "ai_groq_reviewer"),
                                   ("openrouter", "ai_openrouter_reviewer")):
                 provider = providers.get(key) or {}
                 provider_status_value = provider.get("status", "not_configured")
-                if provider_status_value != "not_configured":
+                if agent_id not in restored and provider_status_value != "not_configured":
                     record_external_agent_run(
                         agent_id, provider_status_value,
                         f"{key.title()} reviewer: {provider_status_value}.",
@@ -167,17 +178,22 @@ def restore_agent_telemetry():
                         error=provider.get("error"),
                         run_ts=event.get("ts"),
                     )
-        elif kind == "ai_decision_support":
+                    restored.add(agent_id)
+        elif kind == "ai_decision_support" and "ai_decision_support" not in restored:
             record_external_agent_run(
                 "ai_decision_support", "complete", "Gemini decision-support review completed.",
                 payload, run_ts=event.get("ts"),
             )
-        elif kind in {"ai_committee_review_error", "ai_decision_support_error"}:
+            restored.add("ai_decision_support")
+        elif kind in {"ai_committee_review_error", "ai_decision_support_error"} and "ai_decision_support" not in restored:
             record_external_agent_run(
                 "ai_decision_support", "error", "Gemini review failed.",
                 error=str(payload.get("error") or "Gemini review failed."),
                 run_ts=event.get("ts"),
             )
+            restored.add("ai_decision_support")
+        if restored.issuperset(roster_ids):
+            break
 def persist_broker_state():
     if not cloud_store.enabled: return False
     try:
