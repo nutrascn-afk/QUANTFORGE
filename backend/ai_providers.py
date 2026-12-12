@@ -15,6 +15,7 @@ import httpx
 
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+GROQ_FREE_MODELS = {"openai/gpt-oss-120b"}
 
 
 def _extract_text(payload: dict[str, Any]) -> str:
@@ -118,19 +119,27 @@ async def run_independent_reviews(signals: list[dict], context: Any,
     """Call configured providers concurrently; one provider failure never suppresses another."""
     jobs = []
     labels = []
-    if groq_api_key.strip():
-        labels.append("groq")
-        jobs.append(_safe_review("Groq", GROQ_ENDPOINT, groq_api_key.strip(),
-                                 groq_model, signals, context))
-    if openrouter_api_key.strip():
-        labels.append("openrouter")
-        jobs.append(_safe_review("OpenRouter", OPENROUTER_ENDPOINT, openrouter_api_key.strip(),
-                                 openrouter_model, signals, context))
-    completed = await asyncio.gather(*jobs, return_exceptions=True) if jobs else []
     results = {
         "groq": {"status": "not_configured", "provider": "Groq"},
         "openrouter": {"status": "not_configured", "provider": "OpenRouter"},
     }
+    if groq_api_key.strip():
+        if groq_model not in GROQ_FREE_MODELS:
+            results["groq"] = {"status": "blocked", "provider": "Groq",
+                               "error": "model_not_in_free_allowlist"}
+        else:
+            labels.append("groq")
+            jobs.append(_safe_review("Groq", GROQ_ENDPOINT, groq_api_key.strip(),
+                                     groq_model, signals, context))
+    if openrouter_api_key.strip():
+        if openrouter_model != "openrouter/free" and not openrouter_model.endswith(":free"):
+            results["openrouter"] = {"status": "blocked", "provider": "OpenRouter",
+                                     "error": "paid_models_are_disabled"}
+        else:
+            labels.append("openrouter")
+            jobs.append(_safe_review("OpenRouter", OPENROUTER_ENDPOINT, openrouter_api_key.strip(),
+                                     openrouter_model, signals, context))
+    completed = await asyncio.gather(*jobs, return_exceptions=True) if jobs else []
     for label, item in zip(labels, completed):
         if isinstance(item, BaseException):
             results[label] = {"status": "error", "provider": label.title(),
@@ -150,9 +159,9 @@ def provider_status(groq_api_key: str = "", groq_model: str = "llama-3.3-70b-ver
                     openrouter_api_key: str = "", openrouter_model: str = "openrouter/free") -> dict:
     return {
         "groq": {"configured": bool(groq_api_key.strip()), "model": groq_model if groq_api_key.strip() else None,
-                 "endpoint": GROQ_ENDPOINT, "mode": "free-tier quota subject to account limits"},
+                 "endpoint": GROQ_ENDPOINT, "model_allowed": groq_model in GROQ_FREE_MODELS, "mode": "free-tier quota subject to account limits"},
         "openrouter": {"configured": bool(openrouter_api_key.strip()),
                        "model": openrouter_model if openrouter_api_key.strip() else None,
-                       "endpoint": OPENROUTER_ENDPOINT, "mode": "free-model router" if ":free" in openrouter_model or openrouter_model == "openrouter/free" else "configured model"},
+                       "endpoint": OPENROUTER_ENDPOINT, "model_allowed": openrouter_model == "openrouter/free" or openrouter_model.endswith(":free"), "mode": "free-model router" if ":free" in openrouter_model or openrouter_model == "openrouter/free" else "paid models disabled"},
         "policy": "advisory-only; no order execution; no risk override",
     }
