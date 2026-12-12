@@ -8,7 +8,7 @@ from typing import Any
 HEALTHY_STATUSES = {
     "complete", "historical_conditional_statistics", "proxy_only",
     "estimated", "indicative_only", "small_sample", "throttled",
-    "normal", "blocked",
+    "normal",
 }
 IDLE_STATUSES = {
     "idle", "insufficient_data", "configured_on_demand",
