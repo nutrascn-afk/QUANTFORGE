@@ -36,11 +36,10 @@ def assess_position(position, mark, atr_value=None, now=None):
                 "proposed_stop": None, "r_multiple": None}
     direction = 1.0 if side == "long" else -1.0
     initial_risk = abs(entry - initial_stop)
-    if initial_risk <= 0 or not math.isfinite(initial_risk):
+    estimated_risk_reference = bool(getattr(position, "initial_stop_estimated", False))
+    if (initial_risk <= 0 and not estimated_risk_reference) or not math.isfinite(initial_risk):
         return {"symbol": getattr(position, "symbol", None), "status": "invalid_data",
                 "proposed_stop": None, "r_multiple": None}
-
-    estimated_risk_reference = bool(getattr(position, "initial_stop_estimated", False))
     r_multiple = None if estimated_risk_reference else ((mark_value - entry) * direction) / initial_risk
     best = _positive(getattr(position, "best_price", None)) or entry
     atr = _positive(atr_value)
