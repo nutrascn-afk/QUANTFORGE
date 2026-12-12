@@ -37,7 +37,8 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
-from .position_intelligence import assess_position
+from .position_intelligence import assess_position, resolve_bar_exit
+from .persistence_safety import lock_broker_on_restore_failure
 from .portfolio_budget import dynamic_risk_budget
 from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
@@ -666,29 +667,53 @@ def supervise_open_positions_once():
                 stale+=1
                 continue
             completed=frame.iloc[:-1] if len(frame)>1 else frame
-            price=float(completed.close.iloc[-1])
+            bar=completed.iloc[-1]
+            open_price=float(bar.open)
+            high_price=float(bar.high)
+            low_price=float(bar.low)
+            price=float(bar.close)
+            if not math.isfinite(price) or price<=0:
+                errors+=1
+                continue
             volatility=float(atr(completed).iloc[-1])
             with broker_lock:
                 current=broker.positions.get(position.symbol)
                 if current is None:
                     continue
-                previous_best = current.best_price
-                if math.isfinite(price) and price > 0:
-                    if current.side == "long":
-                        current.best_price = max(float(current.best_price or current.entry), price)
+                # Resolve the stop/target that was active before this candle.
+                # This avoids missing intrabar touches and avoids applying a
+                # newly tightened trailing stop retroactively to the same bar.
+                bar_exit=resolve_bar_exit(current,open_price,high_price,low_price)
+                if bar_exit.get("status")=="invalid_data":
+                    errors+=1
+                    continue
+                if bar_exit.get("status")=="exit":
+                    result=broker.close(position.symbol,bar_exit["price"],bar_exit["reason"])
+                    if result.get("closed"):
+                        closed_count+=1
+                        changed=True
                     else:
-                        current.best_price = min(float(current.best_price or current.entry), price)
-                management = assess_position(current, price, volatility)
-                candidate = management.get("proposed_stop")
-                if candidate is not None:
-                    tightened = broker.tighten_stop(position.symbol, candidate, price)
-                    changed = changed or bool(tightened.get("updated"))
-                changed = changed or current.best_price != previous_best
-                result=broker.mark(position.symbol,price)
-                checked+=1
+                        errors+=1
+                else:
+                    previous_best=current.best_price
+                    favourable_price=high_price if current.side=="long" else low_price
+                    if math.isfinite(favourable_price) and favourable_price>0:
+                        if current.side=="long":
+                            current.best_price=max(float(current.best_price or current.entry),favourable_price)
+                        else:
+                            current.best_price=min(float(current.best_price or current.entry),favourable_price)
+                    management=assess_position(current,favourable_price,volatility)
+                    candidate=management.get("proposed_stop")
+                    if candidate is not None:
+                        tightened=broker.tighten_stop(position.symbol,candidate,price)
+                        changed=changed or bool(tightened.get("updated"))
+                    changed=changed or current.best_price!=previous_best
+                    result=broker.mark(position.symbol,price)
+                    if result and result.get("closed"):
+                        closed_count+=1
+                        changed=True
+                    checked+=1
             if result and result.get("closed"):
-                closed_count+=1
-                changed=True
                 store.log("trade",result)
                 try:
                     notify(f"QUANTFORGE PAPER CLOSE: {position.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
@@ -738,6 +763,9 @@ async def lifespan(app):
             restore_errors.append(f"Paper state restore failed: {exc}")
         if restore_errors:
             cloud_store.last_error="; ".join(restore_errors)
+            # Never trade from an empty/incomplete in-memory account after a
+            # failed cloud restore; preserve the saved Supabase state untouched.
+            lock_broker_on_restore_failure(broker,restore_errors)
     if os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"):
         try:
             webhook_status = await asyncio.to_thread(configure_webhook)
