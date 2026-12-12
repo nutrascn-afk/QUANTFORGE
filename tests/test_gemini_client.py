@@ -11,6 +11,7 @@ def test_round_robin_order_rotates_starting_key():
     assert ordered_keys(("one", "two"), 1) == ("two", "one")
 
 def test_quota_error_fails_over_to_second_key(monkeypatch):
+    monkeypatch.setattr("backend.gemini_client._quota_manager", None)
     calls=[]
     monkeypatch.setattr("backend.gemini_client._next_key",0)
     class Response:
@@ -33,6 +34,7 @@ def test_quota_error_fails_over_to_second_key(monkeypatch):
     assert calls==["first","second"]
 
 def test_bad_request_does_not_retry_other_key(monkeypatch):
+    monkeypatch.setattr("backend.gemini_client._quota_manager", None)
     calls=[]
     monkeypatch.setattr("backend.gemini_client._next_key",0)
     class Response:
