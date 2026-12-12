@@ -299,9 +299,10 @@ def predictive_direction_model(frame, horizon=5):
         "range_pct":(high-low)/close.replace(0,np.nan),
         "volume_change":volume/(volume.rolling(20).median().replace(0,np.nan))-1,
     },index=data.index)
-    forward=close.shift(-int(horizon))/close-1
+    horizon=max(1,min(int(horizon),50))
+    forward=close.shift(-horizon)/close-1
     target=(forward>0).astype(float).where(forward.notna())
-    samples=features.join(target.rename("target")).replace([np.inf,-np.inf],np.nan).dropna()
+    samples=features.join([target.rename("target"),forward.rename("forward_return")]).replace([np.inf,-np.inf],np.nan).dropna()
     current=features.replace([np.inf,-np.inf],np.nan).dropna()
     if len(samples)<150 or current.empty:
         return {"status":"insufficient_sample","horizon_bars":horizon,"sample_size":len(samples)}
@@ -309,7 +310,10 @@ def predictive_direction_model(frame, horizon=5):
     y=samples["target"].to_numpy(dtype=float)
     test_start=max(100,min(len(x)-30,int(len(x)*.70)))
     calibration_start=max(80,int(test_start*.80))
-    if test_start-calibration_start<20 or len(x)-test_start<30:
+    purge=horizon
+    train_end=calibration_start-purge
+    calibration_end=test_start-purge
+    if train_end<80 or calibration_end-calibration_start<20 or len(x)-test_start<30:
         return {"status":"insufficient_calibration_sample","horizon_bars":horizon,"sample_size":len(samples)}
     def fit(x_train,y_train):
         mean=x_train.mean(axis=0);scale=x_train.std(axis=0)
@@ -336,9 +340,11 @@ def predictive_direction_model(frame, horizon=5):
             slope-=.03*(float(np.mean(error*logits))+.001*slope)
             intercept-=.03*float(np.mean(error))
         return float(slope),float(intercept)
-    base_model=fit(x[:calibration_start],y[:calibration_start])
-    calibration_raw=raw_probability(x[calibration_start:test_start],base_model)
-    platt=fit_platt(calibration_raw,y[calibration_start:test_start])
+    # Purge the final horizon observations at each boundary: their forward labels
+    # would otherwise overlap the next chronological partition.
+    base_model=fit(x[:train_end],y[:train_end])
+    calibration_raw=raw_probability(x[calibration_start:calibration_end],base_model)
+    platt=fit_platt(calibration_raw,y[calibration_start:calibration_end])
     def calibrated(raw):
         return 1/(1+np.exp(-np.clip(platt[0]*logit(raw)+platt[1],-30,30)))
     test_raw=raw_probability(x[test_start:],base_model)
@@ -346,7 +352,7 @@ def predictive_direction_model(frame, horizon=5):
     test_y=y[test_start:]
     accuracy=float(((test_p>=.5)==test_y).mean())
     brier=float(np.mean((test_p-test_y)**2))
-    prevalence=float(np.mean(y[:calibration_start]))
+    prevalence=float(np.mean(y[:train_end]))
     baseline_brier=float(np.mean((prevalence-test_y)**2))
     bins=[]
     for lower in np.linspace(0,0.8,5):
@@ -373,7 +379,7 @@ def predictive_direction_model(frame, horizon=5):
     ensemble_score=logistic_weight*logistic_vote+momentum_weight*momentum_vote
     ensemble_direction="up" if ensemble_score>=0.55 else "down" if ensemble_score<=0.45 else "mixed"
     drift_rows=[]
-    reference=x[:calibration_start]
+    reference=x[:train_end]
     recent=x[-min(60,len(x)):]
     for column_index,column_name in enumerate(features.columns):
         expected=reference[:,column_index];observed=recent[:,column_index]
@@ -389,12 +395,62 @@ def predictive_direction_model(frame, horizon=5):
         drift_rows.append({"feature":column_name,"psi":round(psi,4)})
     drift_score=float(np.mean([item["psi"] for item in drift_rows])) if drift_rows else 0.0
     drift_status="high" if drift_score>=.25 else "moderate" if drift_score>=.10 else "normal"
+
+    # Historical return distribution supplies an uncertainty band, not a price promise.
+    training_moves=samples["forward_return"].iloc[:train_end].astype(float)
+    q10,q50,q90=(float(training_moves.quantile(q)) for q in (.10,.50,.90))
+    expected_move=float(training_moves.mean())
+    latest_close=float(close.iloc[-1])
+    true_range=pd.concat([
+        (high-low).abs(),
+        (high-close.shift(1)).abs(),
+        (low-close.shift(1)).abs(),
+    ],axis=1).max(axis=1)
+    atr_value=float(true_range.rolling(14).mean().iloc[-1])
+    atr_value=atr_value if math.isfinite(atr_value) and atr_value>0 else max(latest_close*0.005,1e-12)
+    support_window=low.iloc[:-1].tail(20)
+    resistance_window=high.iloc[:-1].tail(20)
+    support=float(support_window.min()) if len(support_window) else float(low.min())
+    resistance=float(resistance_window.max()) if len(resistance_window) else float(high.max())
+    supports_below=support_window[support_window<latest_close]
+    resistances_above=resistance_window[resistance_window>latest_close]
+    nearest_support=float(supports_below.max()) if len(supports_below) else latest_close-1.5*atr_value
+    nearest_resistance=float(resistances_above.min()) if len(resistances_above) else latest_close+1.5*atr_value
+    invalidation=(max(nearest_support,latest_close-1.5*atr_value) if probability>=.5
+                  else min(nearest_resistance,latest_close+1.5*atr_value))
+    interval_width=q90-q10
+    uncertainty_atr=abs(interval_width*latest_close)/atr_value
+    uncertainty_label="high" if uncertainty_atr>=4 else "moderate" if uncertainty_atr>=2 else "contained"
+    volume_baseline=volume.iloc[:-1].tail(60)
+    volume_mean=float(volume_baseline.mean()) if len(volume_baseline) else 0.0
+    volume_std=float(volume_baseline.std(ddof=1)) if len(volume_baseline)>1 else 0.0
+    volume_z=(float(volume.iloc[-1])-volume_mean)/volume_std if volume_std>1e-12 else 0.0
+    prior_high=float(high.iloc[:-1].tail(20).max()) if len(high)>20 else float(high.max())
+    prior_low=float(low.iloc[:-1].tail(20).min()) if len(low)>20 else float(low.min())
+    breakout=("up" if latest_close>prior_high else "down" if latest_close<prior_low else "none")
+    quality=("supported_oos" if brier<baseline_brier and drift_status!="high" and len(test_y)>=50
+             else "experimental_only")
     return {"status":"complete","model":"regularized_logistic_regression",
         "horizon_bars":int(horizon),"sample_size":int(len(samples)),
-        "train_samples":int(calibration_start),"calibration_samples":int(test_start-calibration_start),
-        "test_samples":int(len(x)-test_start),
+        "train_samples":int(train_end),"calibration_samples":int(calibration_end-calibration_start),
+        "test_samples":int(len(x)-test_start),"purged_bars_per_boundary":int(purge),
         "probability_up":round(probability,4),"probability_down":round(1-probability,4),
+        "probability_strength":round(abs(probability-.5)*2,4),
         "model_direction":"up" if probability>=.55 else "down" if probability<=.45 else "uncertain",
+        "forecast_quality":quality,
+        "forecast_price_reference":round(latest_close,8),
+        "expected_return_pct":round(expected_move*100,4),
+        "return_interval_pct":{"q10":round(q10*100,4),"median":round(q50*100,4),"q90":round(q90*100,4)},
+        "forecast_price_interval":{"q10":round(latest_close*(1+q10),8),
+            "median":round(latest_close*(1+q50),8),"q90":round(latest_close*(1+q90),8)},
+        "uncertainty":{"label":uncertainty_label,"interval_width_pct":round(interval_width*100,4),
+            "interval_width_atr":round(uncertainty_atr,3)},
+        "invalidation":{"price":round(invalidation,8),"method":"20-bar support/resistance constrained by 1.5 ATR",
+            "side":"below" if probability>=.5 else "above"},
+        "technical_context":{"atr_14":round(atr_value,8),"support_20":round(support,8),
+            "resistance_20":round(resistance,8),"volume_z_60":round(volume_z,3),
+            "breakout_20":breakout,"return_5_pct":round(float(current.iloc[-1]["return_5"])*100,4),
+            "return_20_pct":round(float(current.iloc[-1]["return_20"])*100,4)},
         "out_of_sample_accuracy":round(accuracy,4),"out_of_sample_brier":round(brier,4),
         "baseline_brier":round(baseline_brier,4),"expected_calibration_error":round(float(ece),4),
         "model_comparison":{"logistic_calibrated_accuracy":round(accuracy,4),
