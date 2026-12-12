@@ -40,3 +40,46 @@ def test_twelve_data_invalid_rows_are_skipped():
     ]}
     with pytest.raises(ValueError):
         parse_time_series(payload)
+
+
+def test_twelve_data_retries_transient_server_error(monkeypatch):
+    import httpx
+    import backend.twelvedata as provider
+
+    calls = []
+    payload = {"values": [
+        {"datetime": "2025-01-02 01:00:00", "open": "1.01", "high": "1.04",
+         "low": "1.00", "close": "1.03", "volume": "10"},
+    ]}
+
+    def fake_get(*args, **kwargs):
+        calls.append(1)
+        request = httpx.Request("GET", "https://api.twelvedata.com/time_series")
+        if len(calls) == 1:
+            return httpx.Response(503, request=request)
+        return httpx.Response(200, json=payload, request=request)
+
+    monkeypatch.setattr(provider.httpx, "get", fake_get)
+    monkeypatch.setattr(provider.time, "sleep", lambda delay: None)
+    frame = provider.fetch_candles("EUR/USD", "1h", 60, "test-key")
+
+    assert len(calls) == 2
+    assert frame.iloc[-1].close == 1.03
+
+
+def test_twelve_data_does_not_retry_permanent_client_errors(monkeypatch):
+    import httpx
+    import backend.twelvedata as provider
+
+    calls = []
+
+    def fake_get(*args, **kwargs):
+        calls.append(1)
+        request = httpx.Request("GET", "https://api.twelvedata.com/time_series")
+        return httpx.Response(401, request=request)
+
+    monkeypatch.setattr(provider.httpx, "get", fake_get)
+    with pytest.raises(httpx.HTTPStatusError):
+        provider.fetch_candles("EUR/USD", "1h", 60, "test-key")
+
+    assert len(calls) == 1
