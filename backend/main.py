@@ -901,7 +901,7 @@ async def telegram_webhook(request: Request):
 
 
 @app.get("/api/health")
-def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"version":"1.2.0"}
+def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"persistence_enabled":cloud_store.enabled,"persistence_healthy":cloud_store.enabled and not cloud_store.last_error,"daily_ai_review_enabled":settings.ai_daily_review_enabled and bool(settings.gemini_api_keys),"version":"1.2.0"}
 
 @app.get("/api/data/providers")
 def data_provider_status():
