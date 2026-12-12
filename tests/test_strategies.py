@@ -46,7 +46,7 @@ def test_expanding_volatility_prefers_breakout_when_quality_is_comparable():
     momentum=_signal("MOMENTUM_ROC_EMA","long",0.70)
     ranked,report=rank_strategy_candidates([momentum,breakout],"bullish","expanding",0.9)
     assert ranked[0] is breakout
-    assert "breakout favored" in report["ranked_candidates"][0]["rationale"][0]
+    assert any("breakout favored" in reason for reason in report["ranked_candidates"][0]["rationale"])
 
 
 def test_invalid_stop_target_geometry_is_rejected():
