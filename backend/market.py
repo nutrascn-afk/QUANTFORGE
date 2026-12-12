@@ -1,4 +1,7 @@
 import os
+import time
+from threading import RLock
+from collections import OrderedDict
 import pandas as pd
 from .indicators import validate_ohlcv
 
@@ -19,7 +22,76 @@ def _yahoo_interval(timeframe):
 
 
 class MarketData:
-    """Read-only market data with explicit primary/fallback provider telemetry."""
+    """Read-only market data with bounded caching and provider telemetry."""
+
+    CACHE_TTL_SECONDS = {"1m": 20, "5m": 60, "15m": 180, "30m": 300,
+                         "1h": 600, "4h": 1800, "1d": 3600}
+    CACHE_MAX_ENTRIES = 256
+
+    def __init__(self):
+        self._cache = OrderedDict()
+        self._cache_lock = RLock()
+        self._stats = {"requests": 0, "cache_hits": 0, "provider_successes": 0,
+            "provider_failures": 0, "last_success_at": None, "last_error_at": None,
+            "last_error": None, "last_provider": None}
+
+    def _record_success(self, provider):
+        from datetime import datetime, timezone
+        with self._cache_lock:
+            self._stats["provider_successes"] += 1
+            self._stats["last_success_at"] = datetime.now(timezone.utc).isoformat()
+            self._stats["last_provider"] = provider
+            self._stats["last_error"] = None
+
+    def _record_failure(self, error):
+        from datetime import datetime, timezone
+        with self._cache_lock:
+            self._stats["provider_failures"] += 1
+            self._stats["last_error_at"] = datetime.now(timezone.utc).isoformat()
+            self._stats["last_error"] = str(error)[:300]
+
+    def cache_status(self):
+        with self._cache_lock:
+            return {**self._stats, "cache_entries": len(self._cache),
+                "cache_max_entries": self.CACHE_MAX_ENTRIES,
+                "cache_ttl_seconds": dict(self.CACHE_TTL_SECONDS),
+                "policy": "Fresh cache only; expired candles are never served as current data."}
+
+    def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
+        if not 60 <= limit <= 2000:
+            raise ValueError("limit must be between 60 and 2000.")
+        key = (str(symbol), str(market), str(timeframe), int(limit))
+        now = time.monotonic()
+        ttl = self.CACHE_TTL_SECONDS.get(timeframe, 60)
+        with self._cache_lock:
+            self._stats["requests"] += 1
+            cached = self._cache.get(key)
+            if cached and now - cached[0] <= ttl:
+                self._cache.move_to_end(key)
+                self._stats["cache_hits"] += 1
+                result = cached[1].copy(deep=True)
+                result.attrs.update(cached[1].attrs)
+                result.attrs["cache_hit"] = True
+                return result
+            if cached:
+                self._cache.pop(key, None)
+        try:
+            result = self._candles_uncached(symbol, market, timeframe, limit)
+            result = result.copy(deep=True)
+            result.attrs["cache_hit"] = False
+            provider = result.attrs.get("provider", "unknown")
+            with self._cache_lock:
+                self._cache[key] = (time.monotonic(), result.copy(deep=True))
+                self._cache.move_to_end(key)
+                while len(self._cache) > self.CACHE_MAX_ENTRIES:
+                    self._cache.popitem(last=False)
+            self._record_success(provider)
+            return result
+        except Exception as exc:
+            self._record_failure(exc)
+            raise
+
+    def _candles_uncached(self, symbol, market="crypto", timeframe="1h", limit=300):
     def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown"):
         frame = frame.copy()
         frame.index = pd.to_datetime(frame.index, utc=True)
@@ -59,6 +131,7 @@ class MarketData:
                 "credentials_required": False,
             },
             "warning": "Provider availability, symbol coverage, delays and quotas vary. Entries are blocked when validated candles are stale.",
+            "telemetry": self.cache_status(),
         }
 
     def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
