@@ -115,21 +115,22 @@ def analyse_closed_trades(trades, minimum_group=5, window=10):
     }
 
 
-def shadow_champion_decision(current, candidate, minimum_trades=20):
-    """Choose whether a human-approved research-only champion should be retained or rolled back.
+def shadow_champion_decision(current, candidate, minimum_trades=120):
+    """Compare a human-approved research-only champion with a fresh complete OOS validation.
 
-    The champion is a shadow benchmark and is never the execution configuration.
+    Missing/stale data is inconclusive and must not trigger rollback. Rollback is only
+    justified by a measurable deterioration on all required markets.
     """
-    if not isinstance(candidate, dict) or candidate.get("status") != "eligible_for_human_review":
-        return {"action": "reject", "reason": "Candidate did not pass walk-forward eligibility."}
+    if not isinstance(candidate, dict):
+        return {"action": "retain_shadow", "reason": "Validation payload unavailable; keep the prior shadow benchmark."}
     metrics = candidate.get("walk_forward") or {}
+    markets_tested = int(metrics.get("markets_tested", 0) or 0)
+    markets_required = int(metrics.get("markets_required", 6) or 6)
     trades = int(metrics.get("oos_trades", 0) or 0)
-    if trades < minimum_trades:
-        return {"action": "reject", "reason": "Insufficient out-of-sample trades."}
     score = _number(metrics.get("average_return_pct"))
     drawdown = _number(metrics.get("average_max_drawdown"))
-    if score is None or drawdown is None:
-        return {"action": "reject", "reason": "Missing or invalid walk-forward metrics."}
+    if markets_tested < markets_required or trades < minimum_trades or score is None or drawdown is None:
+        return {"action": "retain_shadow", "reason": "Validation inconclusive: insufficient fresh six-market out-of-sample coverage; no rollback on missing data."}
     if current:
         old = current.get("validation") or {}
         old_score = _number(old.get("average_return_pct"))
@@ -139,49 +140,8 @@ def shadow_champion_decision(current, candidate, minimum_trades=20):
             drawdown_worsened = drawdown > old_drawdown + 0.02
             if worsened or drawdown_worsened:
                 previous = current.get("previous")
-                if previous:
-                    return {"action": "rollback_shadow", "restored": previous,
-                            "reason": "New validation materially worsened; previous research champion restored."}
-                return {"action": "rollback_shadow", "restored": None,
-                        "reason": "New validation materially worsened; shadow champion cleared."}
+                return {"action": "rollback_shadow", "restored": previous,
+                        "reason": "Complete six-market validation materially worsened; previous research champion restored."}
+    if candidate.get("status") != "eligible_for_human_review":
+        return {"action": "retain_shadow", "reason": "Fresh validation did not qualify a replacement, but no material deterioration justified rolling back the current shadow benchmark."}
     return {"action": "retain_shadow", "reason": "Candidate passed the guarded comparison; human approval is still required."}
-
-
-def detect_market_regime_drift(frame, symbol="unknown", recent_window=20, reference_window=60):
-    """Flag material shifts in recent return/volatility behavior; diagnostic, not a forecast."""
-    if frame is None or "close" not in frame or len(frame) < recent_window + reference_window + 1:
-        return {"symbol": symbol, "status": "insufficient_data"}
-    close = pd.to_numeric(frame["close"], errors="coerce")
-    returns = close.pct_change().replace([float("inf"), float("-inf")], float("nan")).dropna()
-    if len(returns) < recent_window + reference_window:
-        return {"symbol": symbol, "status": "insufficient_data"}
-    recent = returns.iloc[-recent_window:]
-    reference = returns.iloc[-(recent_window + reference_window):-recent_window]
-    recent_vol = _number(recent.std(ddof=1))
-    reference_vol = _number(reference.std(ddof=1))
-    recent_mean = _number(recent.mean())
-    reference_mean = _number(reference.mean())
-    if None in (recent_vol, reference_vol, recent_mean, reference_mean):
-        return {"symbol": symbol, "status": "invalid_data"}
-    ratio = recent_vol / max(reference_vol, 1e-12)
-    mean_shift = abs(recent_mean - reference_mean) / max(reference_vol, 1e-12)
-    if ratio >= 1.8:
-        status = "volatility_expansion"
-    elif ratio <= 0.55:
-        status = "volatility_compression"
-    elif mean_shift >= 1.0:
-        status = "directional_behavior_shift"
-    else:
-        status = "stable"
-    return {
-        "symbol": symbol, "status": status,
-        "recent_volatility": round(recent_vol, 6),
-        "reference_volatility": round(reference_vol, 6),
-        "volatility_ratio": round(ratio, 3),
-        "recent_mean_return": round(recent_mean, 6),
-        "reference_mean_return": round(reference_mean, 6),
-        "mean_shift_in_reference_sigmas": round(mean_shift, 3),
-        "recent_observations": int(len(recent)),
-        "reference_observations": int(len(reference)),
-        "warning": "Regime-shift diagnostic only; not a forecast or execution instruction.",
-    }
