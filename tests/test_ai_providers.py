@@ -193,6 +193,16 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
                 {"id": "vendor/paid-model", "pricing": {"prompt": "0", "completion": "0"}},
                 {"id": "vendor/free-model:free", "pricing": {"prompt": "0", "completion": "0"}},
                 {"id": "vendor/not-free:free", "pricing": {"prompt": "0.000001", "completion": "0"}},
+                {"id": "scaledown/toolcall:free", "name": "ScaleDown Toolcall",
+                 "description": "Constrained decoding model; only returns the tool call.",
+                 "architecture": {"output_modalities": ["text"]},
+                 "supported_parameters": ["temperature", "max_tokens"],
+                 "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "~recursive/flint-latest:free", "name": "Recursive Flint Free",
+                 "description": "A text model.",
+                 "architecture": {"output_modalities": ["text"]},
+                 "supported_parameters": ["temperature", "max_tokens"],
+                 "pricing": {"prompt": "0", "completion": "0"}},
             ]}
 
     class Client:
@@ -212,7 +222,7 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
     monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
 
     models = asyncio.run(providers.openrouter_free_models("test-key"))
-    assert models == ["vendor/free-model:free"]
+    assert models == ["~recursive/flint-latest:free", "vendor/free-model:free"]
 
 
 def test_openrouter_empty_router_choices_triggers_free_model_fallback(monkeypatch):
