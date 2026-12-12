@@ -1,6 +1,13 @@
 """Shared Gemini API key pool with round-robin selection and bounded failover."""
 import threading
 import httpx
+from .ai_quota import AIQuotaExceeded
+
+_quota_manager = None
+
+def configure_quota_manager(manager):
+    global _quota_manager
+    _quota_manager = manager
 
 _lock = threading.Lock()
 _next_key = 0
@@ -44,23 +51,44 @@ async def generate_content(model, prompt, generation_config, api_keys):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     errors = []
     async with httpx.AsyncClient(timeout=35) as client:
-        for key in ordered:
+        for attempt, key in enumerate(ordered):
             index = keys.index(key)
             with _lock:
                 row = _stats.setdefault(index, {"requests": 0, "successes": 0, "failures": 0, "last_error": None})
                 row["requests"] += 1
+            reserved = False
+            max_tokens = int((generation_config or {}).get("maxOutputTokens", 0) or 0)
             try:
+                if _quota_manager:
+                    _quota_manager.reserve("gemini", model, max_tokens, bypass_cooldown=attempt > 0)
+                    reserved = True
                 response = await client.post(url, headers={"x-goog-api-key": key},
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": generation_config})
                 response.raise_for_status()
                 body = response.json()
+                metadata = body.get("usageMetadata") or {}
+                if _quota_manager and reserved:
+                    _quota_manager.record("gemini", model, "success", {
+                        "prompt_tokens": metadata.get("promptTokenCount"),
+                        "completion_tokens": metadata.get("candidatesTokenCount"),
+                        "total_tokens": metadata.get("totalTokenCount"),
+                    }, max_tokens=max_tokens)
+                    reserved = False
                 with _lock:
                     row["successes"] += 1
                     row["last_error"] = None
                 return body
+            except AIQuotaExceeded as exc:
+                raise GeminiPoolError(str(exc)) from None
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 message = f"HTTP {status}"
+                if _quota_manager and reserved:
+                    _quota_manager.record("gemini", model,
+                        "rate_limited" if status == 429 else "error",
+                        rate_limits={"retry_after_seconds": exc.response.headers.get("retry-after")},
+                        error=message, max_tokens=max_tokens)
+                    reserved = False
                 with _lock:
                     row["failures"] += 1
                     row["last_error"] = message
@@ -69,11 +97,17 @@ async def generate_content(model, prompt, generation_config, api_keys):
                     raise GeminiPoolError(f"Gemini rejected the request ({message}); no key rotation was attempted.") from None
             except httpx.RequestError as exc:
                 message = type(exc).__name__
+                if _quota_manager and reserved:
+                    _quota_manager.record("gemini", model, "error", error=message, max_tokens=max_tokens)
+                    reserved = False
                 with _lock:
                     row["failures"] += 1
                     row["last_error"] = message
                 errors.append(f"Key {index + 1}: network error ({message})")
             except (ValueError, TypeError):
+                if _quota_manager and reserved:
+                    _quota_manager.record("gemini", model, "error", error="invalid_response", max_tokens=max_tokens)
+                    reserved = False
                 with _lock:
                     row["failures"] += 1
                     row["last_error"] = "Invalid response"

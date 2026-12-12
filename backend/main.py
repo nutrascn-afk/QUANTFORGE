@@ -14,13 +14,14 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 from .config import settings
-from .gemini_client import key_pool_status
+from .ai_quota import AIQuotaManager
+from .gemini_client import key_pool_status, configure_quota_manager
 from .market import MarketData
 from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
-from .ai_providers import run_independent_reviews,provider_status
+from .ai_providers import run_independent_reviews,provider_status,configure_quota_manager as configure_provider_quota_manager
 from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
     record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
@@ -45,7 +46,11 @@ from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
-store=Store(settings.database_path);store.set_cloud(cloud_store);market_data=MarketData();pipeline=AgentPipeline()
+store=Store(settings.database_path);store.set_cloud(cloud_store)
+ai_quota_manager=AIQuotaManager(store)
+configure_quota_manager(ai_quota_manager)
+configure_provider_quota_manager(ai_quota_manager)
+market_data=MarketData();pipeline=AgentPipeline()
 broker=PaperBroker(settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
  settings.risk_per_trade,settings.max_exposure,settings.max_daily_loss,settings.max_drawdown)
 broker_lock=RLock()
@@ -1100,8 +1105,14 @@ def ai_provider_status():
         "ollama":{"configured":False,"deprecated_for_committee":True,
                   "note":"El comité ya utiliza proveedores cloud; Ollama local no se considera proveedor disponible en Render."},
         "committee_note":"Gemini, Groq y OpenRouter son proveedores distintos. Cada proveedor externo solo cuenta tras una respuesta válida.",
+        "quota_manager":ai_quota_manager.status(),
         "safety":"advisory-only; paper-only; no risk override or live order execution",
     }
+
+
+@app.get("/api/ai/quotas")
+def ai_quota_status():
+    return ai_quota_manager.status()
 
 
 @app.get("/api/ai/memory")
