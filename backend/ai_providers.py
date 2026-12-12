@@ -112,7 +112,6 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                 error=type(exc).__name__, max_tokens=body["max_tokens"])
             reserved = False
         raise
-    report = _extract_text(payload)
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     if _quota_manager and reserved:
         _quota_manager.record(provider.lower(), model, "success", usage,
@@ -122,6 +121,7 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                 "requests_reset": response.headers.get("x-ratelimit-reset-requests"),
                 "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
             }, max_tokens=body["max_tokens"])
+    report = _extract_text(payload)
     return {
         "status": "complete",
         "provider": provider,
