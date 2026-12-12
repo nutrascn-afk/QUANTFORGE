@@ -242,6 +242,11 @@ def record_and_resolve_forecasts(store, symbol: str, market: str, timeframe: str
                 "out_of_sample_accuracy": forecast.get("out_of_sample_accuracy"),
                 "out_of_sample_brier": forecast.get("out_of_sample_brier"),
                 "expected_calibration_error": forecast.get("expected_calibration_error"),
+                "forecast_quality": forecast.get("forecast_quality"),
+                "expected_return_pct": forecast.get("expected_return_pct"),
+                "return_interval_pct": forecast.get("return_interval_pct"),
+                "uncertainty": forecast.get("uncertainty"),
+                "invalidation": forecast.get("invalidation"),
             })
             recorded = True
 
@@ -280,15 +285,28 @@ def record_and_resolve_forecasts(store, symbol: str, market: str, timeframe: str
             except (KeyError, TypeError, ValueError):
                 continue
             actual_up = outcome_price > initial
-            store.log("predictive_forecast_resolved", {
+            actual_return_pct = (outcome_price / initial - 1.0) * 100.0
+            resolved_payload = {
                 "forecast_event_id": event_id, "symbol": symbol,
                 "market": payload.get("market"), "timeframe": timeframe,
                 "issued_at": payload.get("data_as_of"), "resolved_at": outcome_ts,
                 "horizon_bars": horizon, "entry_price": initial, "exit_price": outcome_price,
                 "probability_up": probability, "actual_up": actual_up,
+                "actual_return_pct": round(actual_return_pct, 6),
                 "brier_score": (probability - float(actual_up)) ** 2,
                 "correct_direction": (probability >= .5) == actual_up,
-            })
+            }
+            expected_return = _number(payload.get("expected_return_pct"), float("nan"))
+            interval = payload.get("return_interval_pct")
+            if math.isfinite(expected_return):
+                resolved_payload["expected_return_pct"] = expected_return
+                resolved_payload["absolute_return_error_pct"] = abs(expected_return - actual_return_pct)
+            if isinstance(interval, dict):
+                lower = _number(interval.get("q10"), float("nan"))
+                upper = _number(interval.get("q90"), float("nan"))
+                if math.isfinite(lower) and math.isfinite(upper) and lower <= upper:
+                    resolved_payload["interval_covered"] = lower <= actual_return_pct <= upper
+            store.log("predictive_forecast_resolved", resolved_payload)
             resolved += 1
     return {"recorded": recorded, "resolved": resolved, "status": "ok"}
 
@@ -312,6 +330,9 @@ def evaluate_forecast_history(events: list[dict]) -> dict:
     outcomes = [float(x["actual_up"]) for x in resolved]
     brier = sum((p-y)**2 for p,y in zip(probabilities,outcomes))/count
     accuracy = sum((p >= .5) == bool(y) for p,y in zip(probabilities,outcomes))/count
+    return_errors = [_number(x.get("absolute_return_error_pct"), float("nan")) for x in resolved]
+    return_errors = [value for value in return_errors if math.isfinite(value)]
+    interval_rows = [x for x in resolved if isinstance(x.get("interval_covered"), bool)]
     bins = []
     for lower in (0.0, .2, .4, .6, .8):
         upper = lower + .2
@@ -337,6 +358,10 @@ def evaluate_forecast_history(events: list[dict]) -> dict:
         "status": "provisional" if count < 100 else "measured",
         "resolved_forecasts": count, "accuracy": round(accuracy,4),
         "brier_score": round(brier,4), "expected_calibration_error": round(ece,4),
+        "mean_absolute_return_error_pct": round(sum(return_errors)/len(return_errors),4) if return_errors else None,
+        "return_error_samples": len(return_errors),
+        "q10_q90_interval_coverage": round(sum(bool(x["interval_covered"]) for x in interval_rows)/len(interval_rows),4) if interval_rows else None,
+        "interval_samples": len(interval_rows),
         "calibration_bins": bins, "by_market": by_market,
         "warning": "La precisión y calibración son retrospectivas sobre previsiones paper resueltas; muestras pequeñas no son concluyentes.",
     }
