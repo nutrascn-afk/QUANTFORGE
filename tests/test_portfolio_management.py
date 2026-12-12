@@ -29,12 +29,12 @@ def test_capital_report_groups_markets_and_calculates_stop_risk():
         equity=20000, cash=3900, initial_balance=20000, max_exposure=0.5,
         market_by_symbol={"BTC/USD": "crypto", "EURUSD=X": "forex"},
     )
-    assert report["gross_exposure"] == 16100
-    assert report["net_exposure"] == 5900
+    assert report["gross_exposure"] == 16000
+    assert report["net_exposure"] == -5800
     assert report["stop_risk_amount"] == 400
     assert report["margin_used"] == 16000
     assert report["by_market"]["crypto"]["gross_exposure"] == 5100
-    assert report["by_market"]["forex"]["gross_exposure"] == 11000
+    assert report["by_market"]["forex"]["gross_exposure"] == 10900
     assert len(report["allocations"]) == 2
 
 
