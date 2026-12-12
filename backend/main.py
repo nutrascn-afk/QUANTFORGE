@@ -787,7 +787,7 @@ class AdviceRequest(BaseModel):
 
 class DecisionSupportRequest(BaseModel):
  signals:list[dict]
- context:str=""
+ context:str|dict=""
 
 class ExecutionSimulationRequest(BaseModel):
  symbol:str
@@ -1202,6 +1202,65 @@ def agent_status():
         "configured_gemini_keys":len(settings.gemini_api_keys),
         "safety":"paper-only; unavailable data is reported explicitly; broker risk controls remain authoritative"}
 
+def _verified_ai_context(signals, supplied_context):
+    """Replace client-supplied research with server-owned, fresh, timestamp-matched evidence."""
+    if isinstance(supplied_context, dict):
+        context = dict(supplied_context)
+    elif isinstance(supplied_context, str):
+        try:
+            parsed = json.loads(supplied_context)
+            context = parsed if isinstance(parsed, dict) else {"raw_context": supplied_context[:4000]}
+        except (TypeError, ValueError):
+            context = {"raw_context": supplied_context[:4000]}
+    else:
+        context = {}
+
+    with research_lock:
+        snapshot = dict(latest_research)
+    evidence_by_symbol = {}
+    for signal in signals or []:
+        if not isinstance(signal, dict):
+            continue
+        symbol = str(signal.get("symbol") or "")
+        data_as_of = signal.get("data_as_of")
+        if not symbol or not data_as_of:
+            continue
+        item = snapshot.get(symbol) or {}
+        if str(item.get("data_as_of") or "") != str(data_as_of):
+            continue
+        timeframe = str(item.get("timeframe") or "")
+        try:
+            updated_at = datetime.fromisoformat(str(item.get("ts")).replace("Z", "+00:00"))
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+            cache_age = (datetime.now(timezone.utc) - updated_at).total_seconds()
+        except (TypeError, ValueError):
+            continue
+        max_age = MAX_DATA_AGE_SECONDS.get(timeframe, 7200)
+        if cache_age < -30 or cache_age > max_age:
+            continue
+        evidence_by_symbol[symbol] = {
+            "symbol": symbol, "market": item.get("market"),
+            "timeframe": timeframe, "data_as_of": item.get("data_as_of"),
+            "data_provider": item.get("data_provider"),
+            "data_age_seconds": item.get("data_age_seconds"),
+            "portfolio_budget": item.get("portfolio_budget"),
+            "specialist_gate": item.get("gate"),
+            "agent_errors": item.get("agent_errors"),
+            "specialists": item.get("specialists") if isinstance(item.get("specialists"), dict) else {},
+        }
+    context["candidate_evidence"] = list(evidence_by_symbol.values())
+    covered = sum(1 for signal in (signals or [])
+                  if isinstance(signal, dict) and str(signal.get("symbol") or "") in evidence_by_symbol)
+    context["evidence_coverage"] = covered / max(1, len([s for s in (signals or []) if isinstance(s, dict)]))
+    context["evidence_source"] = "server_verified_latest_research"
+    context["policy"] = (
+        "Advisory only. Candidate evidence is server-owned and matched to the exact completed bar. "
+        "Missing, mismatched or stale evidence is omitted; AI cannot authorize orders or override risk controls."
+    )
+    return context
+
+
 @app.post("/api/ai/committee")
 async def ai_committee(req:DecisionSupportRequest):
     if not settings.gemini_api_keys:
@@ -1209,10 +1268,11 @@ async def ai_committee(req:DecisionSupportRequest):
     if not req.signals:
         raise HTTPException(400,"At least one candidate signal is required.")
     try:
-        result=await gemini_committee_review(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
-        result["decision_intelligence"]=build_decision_intelligence(req.signals,req.context)
+        verified_context=_verified_ai_context(req.signals,req.context)
+        result=await gemini_committee_review(req.signals,verified_context,settings.gemini_model,settings.gemini_api_keys)
+        result["decision_intelligence"]=build_decision_intelligence(req.signals,verified_context)
         independent=await run_independent_reviews(
-            req.signals,req.context,
+            req.signals,verified_context,
             settings.groq_api_key,settings.groq_model,
             settings.openrouter_api_key,settings.openrouter_model)
         result["independent_reviews"]=independent["providers"]
@@ -1332,7 +1392,8 @@ async def ai_decision_support(req:DecisionSupportRequest):
  if not settings.gemini_api_keys:raise HTTPException(503,"Configure GEMINI_API_KEY through GEMINI_API_KEY_4 to enable Gemini Decision Support.")
  if not req.signals:raise HTTPException(400,"At least one candidate signal is required.")
  try:
-  result=await gemini_decision_support(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
+  verified_context=_verified_ai_context(req.signals,req.context)
+  result=await gemini_decision_support(req.signals,verified_context,settings.gemini_model,settings.gemini_api_keys)
   record_external_agent_run("ai_decision_support","complete","Gemini decision-support review completed.",
       result,input_data={"signal_count":len(req.signals)})
   store.log("ai_decision_support",result)

@@ -57,9 +57,9 @@ class MemoryStore:
 class PhaseOneIntegrationTests(unittest.TestCase):
     def test_committee_aggregates_verdicts_and_flags_disagreement(self):
         result = aggregate_committee_reviews([
-            {"role": "quant", "status": "complete", "report": '{"verdict":"review_only"}'},
-            {"role": "challenger", "status": "complete", "report": '{"verdict":"reject_for_review"}'},
-            {"role": "risk", "status": "complete", "report": '{"verdict":"review_only"}'},
+            {"role": "quant", "status": "complete", "report": '{"assessment":"review","strongest_evidence":"paper evidence","main_risks":[],"missing_information":[],"verdict":"review_only"}'},
+            {"role": "challenger", "status": "complete", "report": '{"assessment":"challenge","strongest_evidence":"contradictory evidence","main_risks":["risk"],"missing_information":[],"verdict":"reject_for_review"}'},
+            {"role": "risk", "status": "complete", "report": '{"assessment":"review","strongest_evidence":"paper evidence","main_risks":[],"missing_information":[],"verdict":"review_only"}'},
         ])
         self.assertEqual(result["consensus"], "reject_for_review")
         self.assertEqual(len(result["contradictions"]), 1)

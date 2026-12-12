@@ -9,6 +9,8 @@ import json
 import math
 from typing import Any
 
+from .ai_committee import parse_committee_report
+
 
 def _number(value: Any, default: float = 0.0) -> float:
     try:
@@ -39,68 +41,112 @@ def parse_context(context: Any) -> dict:
     return {}
 
 
-def build_decision_intelligence(signals: list[dict], context: Any) -> dict:
-    """Create an auditable evidence packet and flag conflicts without trading."""
-    ctx = parse_context(context)
-    forecast = ctx.get("predictive_model") or ctx.get("forecast") or {}
-    forecast = forecast if isinstance(forecast, dict) else {}
-    probability_up = _number(forecast.get("probability_up"), -1.0)
-    probability_down = _number(forecast.get("probability_down"), -1.0)
-    if probability_up < 0 and probability_down >= 0:
-        probability_up = 1.0 - probability_down
-    if probability_down < 0 and probability_up >= 0:
-        probability_down = 1.0 - probability_up
-    forecast_direction = _direction(forecast.get("model_direction"))
-    if forecast_direction is None and probability_up >= 0:
-        forecast_direction = "up" if probability_up >= .55 else "down" if probability_up <= .45 else None
+def _forecast_for_signal(signal: dict, context: dict) -> tuple[dict, dict | None]:
+    """Return only the forecast bound to this symbol and completed-bar timestamp."""
+    evidence = context.get("candidate_evidence")
+    if isinstance(evidence, list):
+        symbol = str(signal.get("symbol") or "")
+        data_as_of = signal.get("data_as_of")
+        if not symbol or not data_as_of:
+            return {}, None
+        matches = [item for item in evidence if isinstance(item, dict)
+                   and str(item.get("symbol") or "") == symbol
+                   and str(item.get("data_as_of") or "") == str(data_as_of)]
+        if len(matches) != 1:
+            return {}, None
+        item = matches[0]
+        specialists = item.get("specialists") if isinstance(item.get("specialists"), dict) else {}
+        forecast = specialists.get("predictive_model")
+        return (forecast if isinstance(forecast, dict) else {}), item
+    forecast = context.get("predictive_model") or context.get("forecast") or {}
+    if not isinstance(forecast, dict):
+        return {}, None
+    # Backward compatibility for the original single-forecast API, whose
+    # payloads predate the explicit status field.
+    if forecast and "status" not in forecast:
+        forecast = {**forecast, "status": "complete"}
+    return forecast, None
 
+
+def _forecast_reliability(forecast: dict) -> tuple[float, list[str]]:
+    if not forecast or forecast.get("status") != "complete":
+        return 0.75, ["No hay una previsión predictiva completa vinculada a esta señal."]
     calibration = forecast.get("calibration_status", "not_provided")
     test_samples = int(max(0, _number(forecast.get("test_samples"), 0)))
     ece = _number(forecast.get("expected_calibration_error"), 1.0)
     drift = (forecast.get("drift") or {}).get("status", "unknown") if isinstance(forecast.get("drift"), dict) else "unknown"
-    calibration_factor = 1.0
-    calibration_notes = []
+    factor = 1.0
+    notes = []
     if calibration in {"not_provided", "uncalibrated", None}:
-        calibration_factor *= .75
-        calibration_notes.append("No se ha aportado una calibración verificable.")
+        factor *= 0.75
+        notes.append("No se ha aportado una calibración verificable.")
     if test_samples < 50:
-        calibration_factor *= .75
-        calibration_notes.append("Muestra de prueba inferior a 50 observaciones.")
-    if ece > .15:
-        calibration_factor *= .70
-        calibration_notes.append("Error de calibración elevado.")
-    elif ece > .08:
-        calibration_factor *= .85
-        calibration_notes.append("Calibración mejorable.")
+        factor *= 0.75
+        notes.append("Muestra de prueba inferior a 50 observaciones.")
+    if ece > 0.15:
+        factor *= 0.70
+        notes.append("Error de calibración elevado.")
+    elif ece > 0.08:
+        factor *= 0.85
+        notes.append("Calibración mejorable.")
     if drift == "high":
-        calibration_factor *= .65
-        calibration_notes.append("Deriva de datos alta; la fiabilidad puede haber cambiado.")
+        factor *= 0.65
+        notes.append("Deriva de datos alta; la fiabilidad puede haber cambiado.")
     elif drift == "moderate":
-        calibration_factor *= .85
-        calibration_notes.append("Deriva moderada de datos.")
-    calibration_factor = max(.1, min(1.0, calibration_factor))
+        factor *= 0.85
+        notes.append("Deriva moderada de datos.")
+    return max(0.1, min(1.0, factor)), notes
 
+
+def build_decision_intelligence(signals: list[dict], context: Any) -> dict:
+    """Create per-symbol, timestamp-bound evidence and flag conflicts without trading."""
+    ctx = parse_context(context)
     conflicts = []
     opportunities = []
     evidence_rows = []
+    forecasts = []
+    matched_forecasts = 0
+
     for index, signal in enumerate(signals or []):
         if not isinstance(signal, dict):
             continue
         side = _direction(signal.get("side") or signal.get("direction"))
         confidence = max(0.0, min(1.0, _number(signal.get("confidence"), 0.0)))
-        adjusted = confidence * calibration_factor
+        forecast, evidence = _forecast_for_signal(signal, ctx)
+        has_forecast = forecast.get("status") == "complete"
+        matched_forecasts += int(has_forecast)
+        probability_up = _number(forecast.get("probability_up"), -1.0) if has_forecast else -1.0
+        probability_down = _number(forecast.get("probability_down"), -1.0) if has_forecast else -1.0
+        if probability_up < 0 and 0 <= probability_down <= 1:
+            probability_up = 1.0 - probability_down
+        if probability_down < 0 and 0 <= probability_up <= 1:
+            probability_down = 1.0 - probability_up
+        if not 0 <= probability_up <= 1:
+            probability_up = -1.0
+        if not 0 <= probability_down <= 1:
+            probability_down = 1.0 - probability_up if probability_up >= 0 else -1.0
+        forecast_direction = _direction(forecast.get("model_direction")) if has_forecast else None
+        if forecast_direction is None and probability_up >= 0:
+            forecast_direction = "up" if probability_up >= .55 else "down" if probability_up <= .45 else None
+        reliability, reliability_notes = _forecast_reliability(forecast)
+        adjusted = confidence * reliability
+
+        conflict = None
         if side and forecast_direction and side != forecast_direction:
             opposing_probability = probability_down if side == "up" else probability_up
-            if opposing_probability >= .60:
-                conflicts.append({
+            if opposing_probability >= 0.60:
+                conflict = {
                     "type": "signal_forecast_disagreement",
                     "signal_index": index,
                     "symbol": signal.get("symbol"),
                     "signal_direction": side,
                     "forecast_direction": forecast_direction,
                     "opposing_probability": round(opposing_probability, 4),
-                    "severity": "high" if opposing_probability >= .70 else "medium",
-                })
+                    "severity": "high" if opposing_probability >= 0.70 else "medium",
+                    "data_as_of": (evidence or {}).get("data_as_of", signal.get("data_as_of")),
+                }
+                conflicts.append(conflict)
+
         entry = _number(signal.get("price", signal.get("entry")), 0.0)
         stop = _number(signal.get("stop"), 0.0)
         target = _number(signal.get("target"), 0.0)
@@ -111,31 +157,57 @@ def build_decision_intelligence(signals: list[dict], context: Any) -> dict:
         row = {
             "signal_index": index, "symbol": signal.get("symbol"),
             "strategy": signal.get("strategy"), "direction": side or "unknown",
+            "data_as_of": (evidence or {}).get("data_as_of", signal.get("data_as_of")),
+            "forecast_status": forecast.get("status", "unavailable"),
+            "forecast_direction": forecast_direction,
+            "probability_up": round(probability_up, 4) if probability_up >= 0 else None,
+            "probability_down": round(probability_down, 4) if probability_down >= 0 else None,
             "raw_confidence": round(confidence, 4),
             "calibration_adjusted_confidence": round(adjusted, 4),
+            "reliability_factor": round(reliability, 4),
+            "reliability_notes": reliability_notes,
             "risk_reward_ratio": round(rr, 3) if risk else None,
-            "opportunity_candidate": eligible,
+            "opportunity_candidate": eligible and conflict is None,
         }
         evidence_rows.append(row)
-        if eligible and not any(c["signal_index"] == index for c in conflicts):
+        if row["opportunity_candidate"]:
             opportunities.append({**row, "status": "candidate_for_human_review"})
+        if has_forecast:
+            forecasts.append({
+                "symbol": signal.get("symbol"),
+                "data_as_of": (evidence or {}).get("data_as_of", signal.get("data_as_of")),
+                "market": (evidence or {}).get("market"),
+                "direction": forecast_direction,
+                "probability_up": round(probability_up, 4) if probability_up >= 0 else None,
+                "probability_down": round(probability_down, 4) if probability_down >= 0 else None,
+                "horizon_bars": forecast.get("horizon_bars", forecast.get("forecast_horizon_bars")),
+                "calibration_status": forecast.get("calibration_status", "not_provided"),
+                "test_samples": int(max(0, _number(forecast.get("test_samples"), 0))),
+                "expected_calibration_error": _number(forecast.get("expected_calibration_error"), 1.0),
+                "drift_status": (forecast.get("drift") or {}).get("status", "unknown") if isinstance(forecast.get("drift"), dict) else "unknown",
+                "reliability_factor": round(reliability, 4),
+                "reliability_notes": reliability_notes,
+                "forecast_quality": forecast.get("forecast_quality"),
+                "out_of_sample_accuracy": forecast.get("out_of_sample_accuracy"),
+                "out_of_sample_brier": forecast.get("out_of_sample_brier"),
+            })
 
     historical = ctx.get("historical_scenarios") or ctx.get("scenarios") or {}
     strategy_stats = ctx.get("strategy_stats") or {}
+    if forecasts:
+        primary_forecast = forecasts[0]
+    else:
+        primary_forecast = {
+            "direction": None, "probability_up": None, "probability_down": None,
+            "calibration_status": "unavailable", "reliability_factor": 0.75,
+            "reliability_notes": ["No hay previsiones vinculadas a las señales revisadas."],
+        }
+    evidence_coverage = matched_forecasts / max(1, len([s for s in (signals or []) if isinstance(s, dict)]))
     return {
-        "status": "complete",
-        "forecast": {
-            "direction": forecast_direction,
-            "probability_up": round(probability_up, 4) if 0 <= probability_up <= 1 else None,
-            "probability_down": round(probability_down, 4) if 0 <= probability_down <= 1 else None,
-            "horizon_bars": forecast.get("horizon_bars", forecast.get("forecast_horizon_bars")),
-            "calibration_status": calibration,
-            "test_samples": test_samples,
-            "expected_calibration_error": round(ece, 4) if ece >= 0 else None,
-            "drift_status": drift,
-            "reliability_factor": round(calibration_factor, 4),
-            "reliability_notes": calibration_notes,
-        },
+        "status": "complete" if evidence_coverage >= 1.0 and forecasts else "partial",
+        "forecast": primary_forecast,
+        "forecasts": forecasts,
+        "forecast_evidence_coverage": round(evidence_coverage, 4),
         "signals": evidence_rows,
         "contradictions": conflicts,
         "opportunity_candidates": opportunities,
@@ -151,28 +223,32 @@ def build_decision_intelligence(signals: list[dict], context: Any) -> dict:
             "paper_only": True,
             "risk_engine_override": False,
             "independent_provider_count": 1,
-            "note": "The three committee perspectives use the same configured Gemini provider/model; they are not independent providers.",
+            "note": "The three committee perspectives use the same configured Gemini provider/model; they are not three independent providers.",
         },
     }
 
 
 def evaluate_committee_history(events: list[dict]) -> dict:
+    """Count manual and scheduled committee reviews with their actual perspectives."""
     reviews = []
     errors = 0
+    review_kinds = {"ai_committee_review", "ai_auto_committee_review"}
+    error_kinds = {"ai_committee_review_error", "ai_auto_committee_review_error"}
     for event in events or []:
         kind = event.get("kind")
-        payload = event.get("payload") or {}
-        if isinstance(payload, str):
-            try:
-                payload = json.loads(payload)
-            except (TypeError, ValueError):
-                payload = {}
-        if kind == "ai_committee_review" and isinstance(payload, dict):
+        payload = _event_payload(event)
+        if kind in review_kinds and isinstance(payload, dict):
             reviews.append(payload)
-        elif kind == "ai_committee_review_error":
+        elif kind in error_kinds:
             errors += 1
-    completed = sum(int(_number(item.get("completed_reviews"), 0)) for item in reviews)
-    expected = sum(int(_number(item.get("committee_size"), 3)) for item in reviews)
+    completed = 0
+    expected = 0
+    for item in reviews:
+        gemini = item.get("gemini") if isinstance(item.get("gemini"), dict) else {}
+        completed += int(max(0, _number(
+            item.get("completed_reviews", gemini.get("completed_reviews")), 0)))
+        expected += int(max(0, _number(
+            item.get("committee_size", gemini.get("committee_size")), 3)))
     return {
         "status": "complete" if reviews else "awaiting_reviews",
         "reviews_recorded": len(reviews),
@@ -368,26 +444,22 @@ def evaluate_forecast_history(events: list[dict]) -> dict:
 
 
 def aggregate_committee_reviews(reviews: list[dict]) -> dict:
-    """Aggregate explicit reviewer verdicts conservatively; disagreement never means approval."""
-    import re
+    """Aggregate only schema-valid JSON verdicts; free-form model text is never a vote."""
     votes = []
+    failures = []
     for review in reviews or []:
-        if review.get("status") != "complete":
+        if not isinstance(review, dict):
+            failures.append({"reviewer": "unknown", "reason": "invalid_review_record"})
             continue
-        report = str(review.get("report", ""))
-        verdict = None
-        try:
-            parsed = json.loads(report)
-            if isinstance(parsed, dict):
-                candidate = str(parsed.get("verdict", "")).strip().lower()
-                if candidate in {"review_only", "reject_for_review", "insufficient_data"}:
-                    verdict = candidate
-        except (TypeError, ValueError):
-            pass
-        if verdict is None:
-            match = re.search(r"\b(reject_for_review|insufficient_data|review_only)\b", report.lower())
-            verdict = match.group(1) if match else "insufficient_data"
-        votes.append({"role": review.get("role", "unknown"), "verdict": verdict})
+        role = str(review.get("role") or "unknown")
+        if review.get("status") != "complete":
+            failures.append({"reviewer": role, "reason": str(review.get("error") or "review_failed")[:120]})
+            continue
+        verdict, error = parse_committee_report(review.get("report"))
+        if error:
+            failures.append({"reviewer": role, "reason": error})
+            continue
+        votes.append({"role": role, "verdict": verdict})
     values = {item["verdict"] for item in votes}
     conflicts = len(values) > 1
     if "reject_for_review" in values:
@@ -399,11 +471,17 @@ def aggregate_committee_reviews(reviews: list[dict]) -> dict:
     elif values == {"review_only"}:
         consensus = "review_only"
     else:
-        consensus = "human_review_required"
+        consensus = "insufficient_data"
     return {
-        "consensus": consensus, "member_verdicts": votes,
-        "contradictions": ([{"type":"committee_verdict_disagreement","severity":"high" if "reject_for_review" in values else "medium",
-                             "votes":votes,"note":"Los revisores discrepan; no se interpreta como aprobación."}] if conflicts else []),
-        "completed_reviews": len(votes), "committee_size": len(reviews or []),
+        "consensus": consensus,
+        "member_verdicts": votes,
+        "contradictions": ([{"type": "committee_verdict_disagreement",
+            "severity": "high" if "reject_for_review" in values else "medium",
+            "votes": votes,
+            "note": "Los revisores discrepan; no se interpreta como aprobación."}] if conflicts else []),
+        "completed_reviews": len(votes),
+        "received_reviews": sum(1 for item in (reviews or []) if isinstance(item, dict) and item.get("status") == "complete"),
+        "committee_size": len(reviews or []),
+        "invalid_or_failed_reviews": failures,
         "advisory_only": True,
     }
