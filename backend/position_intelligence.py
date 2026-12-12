@@ -131,7 +131,7 @@ def resolve_bar_exit(position, open_price, high_price, low_price):
             or side not in {"long", "short"}
             or low_value > high_value
             or not low_value <= open_value <= high_value):
-        return {"status": "invalid_data", "reason": "Invalid completed OHLC bar or position levels."}
+        return {"status": "invalid_data", "reason": "Invalid completed OHLC bar or position levels.", "price": None}
 
     if side == "long":
         stop_hit = low_value <= stop
