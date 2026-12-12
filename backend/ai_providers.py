@@ -74,19 +74,21 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
     if provider == "OpenRouter":
         headers["HTTP-Referer"] = "https://quantforge-api-k6pe.onrender.com"
         headers["X-Title"] = "QUANTFORGE"
+    prompt_text = _prompt(signals, context)
     body = {
         "model": model,
         "messages": [
             {"role": "system", "content": "Eres un analista cuantitativo independiente, prudente y limitado a revisión advisory."},
-            {"role": "user", "content": _prompt(signals, context)},
+            {"role": "user", "content": prompt_text},
         ],
         "temperature": 0.1,
         "max_tokens": 900,
     }
+    reserved_tokens = body["max_tokens"] + max(1, len(prompt_text) // 4)
     timeout = httpx.Timeout(25.0, connect=8.0)
     reserved = False
     if _quota_manager:
-        _quota_manager.reserve(provider.lower(), model, body["max_tokens"])
+        _quota_manager.reserve(provider.lower(), model, reserved_tokens)
         reserved = True
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -103,24 +105,26 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                     "tokens_remaining": exc.response.headers.get("x-ratelimit-remaining-tokens"),
                     "requests_reset": exc.response.headers.get("x-ratelimit-reset-requests"),
                     "tokens_reset": exc.response.headers.get("x-ratelimit-reset-tokens"),
-                }, error=f"HTTP {exc.response.status_code}", max_tokens=body["max_tokens"])
+                }, error=f"HTTP {exc.response.status_code}", max_tokens=reserved_tokens)
             reserved = False
         raise
     except httpx.RequestError as exc:
         if _quota_manager and reserved:
             _quota_manager.record(provider.lower(), model, "error",
-                error=type(exc).__name__, max_tokens=body["max_tokens"])
+                error=type(exc).__name__, max_tokens=reserved_tokens)
             reserved = False
         raise
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     if _quota_manager and reserved:
         _quota_manager.record(provider.lower(), model, "success", usage,
             rate_limits={
+                "requests_limit": response.headers.get("x-ratelimit-limit-requests"),
+                "tokens_limit": response.headers.get("x-ratelimit-limit-tokens"),
                 "requests_remaining": response.headers.get("x-ratelimit-remaining-requests") or response.headers.get("x-ratelimit-remaining"),
                 "tokens_remaining": response.headers.get("x-ratelimit-remaining-tokens"),
                 "requests_reset": response.headers.get("x-ratelimit-reset-requests"),
                 "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
-            }, max_tokens=body["max_tokens"])
+            }, max_tokens=reserved_tokens)
     report = _extract_text(payload)
     return {
         "status": "complete",
@@ -195,6 +199,45 @@ async def run_independent_reviews(signals: list[dict], context: Any,
         "advisory_only": True,
         "notice": "Groq y OpenRouter son revisores independientes de Gemini. Sus respuestas no autorizan ni ejecutan órdenes.",
     }
+
+
+_openrouter_key_status_cache = {"checked_at": 0.0, "data": None}
+
+
+async def openrouter_key_status(api_key: str = "") -> dict[str, Any]:
+    """Read-only OpenRouter key budget endpoint; never returns or logs the API key."""
+    if not api_key.strip():
+        return {"configured": False, "status": "not_configured"}
+    now = time.monotonic()
+    cached = _openrouter_key_status_cache
+    if cached["data"] is not None and now - cached["checked_at"] < 60:
+        return cached["data"]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(6.0, connect=3.0)) as client:
+            response = await client.get(
+                "https://openrouter.ai/api/v1/key",
+                headers={"Authorization": f"Bearer {api_key.strip()}"},
+            )
+            response.raise_for_status()
+            raw = response.json().get("data") or {}
+        result = {
+            "configured": True,
+            "status": "available",
+            "limit_usd": raw.get("limit"),
+            "limit_remaining_usd": raw.get("limit_remaining"),
+            "usage_usd": raw.get("usage"),
+            "usage_daily_usd": raw.get("usage_daily"),
+            "usage_weekly_usd": raw.get("usage_weekly"),
+            "usage_monthly_usd": raw.get("usage_monthly"),
+            "limit_reset": raw.get("limit_reset"),
+            "is_free_tier": raw.get("is_free_tier"),
+        }
+    except httpx.HTTPStatusError as exc:
+        result = {"configured": True, "status": "unavailable", "http_status": exc.response.status_code}
+    except (httpx.RequestError, ValueError, TypeError):
+        result = {"configured": True, "status": "unavailable"}
+    _openrouter_key_status_cache.update({"checked_at": now, "data": result})
+    return result
 
 
 def provider_status(groq_api_key: str = "", groq_model: str = "llama-3.3-70b-versatile",

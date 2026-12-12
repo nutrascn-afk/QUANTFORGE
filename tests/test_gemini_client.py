@@ -10,29 +10,27 @@ def test_round_robin_order_rotates_starting_key():
     assert ordered_keys(("one", "two"), 0) == ("one", "two")
     assert ordered_keys(("one", "two"), 1) == ("two", "one")
 
-def test_quota_error_fails_over_to_second_key(monkeypatch):
+def test_rate_limit_does_not_retry_other_keys(monkeypatch):
     monkeypatch.setattr("backend.gemini_client._quota_manager", None)
     calls=[]
     monkeypatch.setattr("backend.gemini_client._next_key",0)
     class Response:
-        def __init__(self,status): self.status_code=status
+        status_code=429
+        headers={}
         def raise_for_status(self):
-            if self.status_code >= 400:
-                request=httpx.Request("POST","https://example.test")
-                raise httpx.HTTPStatusError("error",request=request,response=httpx.Response(self.status_code,request=request))
-        def json(self): return {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}
+            request=httpx.Request("POST","https://example.test")
+            raise httpx.HTTPStatusError("rate limited",request=request,response=httpx.Response(429,request=request))
     class Client:
         def __init__(self,timeout): pass
         async def __aenter__(self): return self
         async def __aexit__(self,*args): pass
         async def post(self,url,headers,json):
             calls.append(headers["x-goog-api-key"])
-            return Response(429 if headers["x-goog-api-key"]=="first" else 200)
+            return Response()
     monkeypatch.setattr("backend.gemini_client.httpx.AsyncClient",Client)
-    result=asyncio.run(generate_content("model","prompt",{},("first","second")))
-    assert result["candidates"][0]["content"]["parts"][0]["text"]=="ok"
-    assert calls==["first","second"]
-
+    with pytest.raises(GeminiPoolError,match="project-level cooldown"):
+        asyncio.run(generate_content("model","prompt",{},("first","second")))
+    assert calls==["first"]
 def test_bad_request_does_not_retry_other_key(monkeypatch):
     monkeypatch.setattr("backend.gemini_client._quota_manager", None)
     calls=[]

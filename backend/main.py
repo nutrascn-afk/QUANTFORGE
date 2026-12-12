@@ -21,7 +21,7 @@ from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
-from .ai_providers import run_independent_reviews,provider_status,configure_quota_manager as configure_provider_quota_manager
+from .ai_providers import run_independent_reviews,provider_status,configure_quota_manager as configure_provider_quota_manager,openrouter_key_status
 from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
     record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
@@ -1111,8 +1111,23 @@ def ai_provider_status():
 
 
 @app.get("/api/ai/quotas")
-def ai_quota_status():
-    return ai_quota_manager.status()
+async def ai_quota_status():
+    result=ai_quota_manager.status()
+    result["providers"]["gemini"].update({
+        "configured":bool(settings.gemini_api_keys),
+        "model":settings.gemini_model,
+        "configured_keys":len(settings.gemini_api_keys),
+    })
+    result["providers"]["groq"].update({
+        "configured":bool(settings.groq_api_key.strip()),
+        "model":settings.groq_model,
+    })
+    result["providers"]["openrouter"].update({
+        "configured":bool(settings.openrouter_api_key.strip()),
+        "model":settings.openrouter_model,
+        "account":await openrouter_key_status(settings.openrouter_api_key),
+    })
+    return result
 
 
 @app.get("/api/ai/memory")

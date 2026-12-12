@@ -51,16 +51,17 @@ async def generate_content(model, prompt, generation_config, api_keys):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     errors = []
     async with httpx.AsyncClient(timeout=35) as client:
-        for attempt, key in enumerate(ordered):
+        for key in ordered:
             index = keys.index(key)
             with _lock:
                 row = _stats.setdefault(index, {"requests": 0, "successes": 0, "failures": 0, "last_error": None})
                 row["requests"] += 1
             reserved = False
-            max_tokens = int((generation_config or {}).get("maxOutputTokens", 0) or 0)
+            output_tokens = int((generation_config or {}).get("maxOutputTokens", 0) or 0)
+            reserved_tokens = output_tokens + max(1, len(str(prompt)) // 4)
             try:
                 if _quota_manager:
-                    _quota_manager.reserve("gemini", model, max_tokens, bypass_cooldown=attempt > 0)
+                    _quota_manager.reserve("gemini", model, reserved_tokens)
                     reserved = True
                 response = await client.post(url, headers={"x-goog-api-key": key},
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": generation_config})
@@ -72,7 +73,7 @@ async def generate_content(model, prompt, generation_config, api_keys):
                         "prompt_tokens": metadata.get("promptTokenCount"),
                         "completion_tokens": metadata.get("candidatesTokenCount"),
                         "total_tokens": metadata.get("totalTokenCount"),
-                    }, max_tokens=max_tokens)
+                    }, max_tokens=reserved_tokens)
                     reserved = False
                 with _lock:
                     row["successes"] += 1
@@ -87,18 +88,20 @@ async def generate_content(model, prompt, generation_config, api_keys):
                     _quota_manager.record("gemini", model,
                         "rate_limited" if status == 429 else "error",
                         rate_limits={"retry_after_seconds": exc.response.headers.get("retry-after")},
-                        error=message, max_tokens=max_tokens)
+                        error=message, max_tokens=reserved_tokens)
                     reserved = False
                 with _lock:
                     row["failures"] += 1
                     row["last_error"] = message
                 errors.append(f"Key {index + 1}: {message}")
+                if status == 429:
+                    raise GeminiPoolError("Gemini rate limit reached. The project-level cooldown is active; other keys are not retried because keys in one Google project share quota.") from None
                 if status in (400, 404, 422):
                     raise GeminiPoolError(f"Gemini rejected the request ({message}); no key rotation was attempted.") from None
             except httpx.RequestError as exc:
                 message = type(exc).__name__
                 if _quota_manager and reserved:
-                    _quota_manager.record("gemini", model, "error", error=message, max_tokens=max_tokens)
+                    _quota_manager.record("gemini", model, "error", error=message, max_tokens=reserved_tokens)
                     reserved = False
                 with _lock:
                     row["failures"] += 1
@@ -106,7 +109,7 @@ async def generate_content(model, prompt, generation_config, api_keys):
                 errors.append(f"Key {index + 1}: network error ({message})")
             except (ValueError, TypeError):
                 if _quota_manager and reserved:
-                    _quota_manager.record("gemini", model, "error", error="invalid_response", max_tokens=max_tokens)
+                    _quota_manager.record("gemini", model, "error", error="invalid_response", max_tokens=reserved_tokens)
                     reserved = False
                 with _lock:
                     row["failures"] += 1
