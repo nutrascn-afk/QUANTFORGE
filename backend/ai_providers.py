@@ -87,6 +87,30 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
     reserved_tokens = body["max_tokens"] + max(1, len(prompt_text) // 4)
     timeout = httpx.Timeout(25.0, connect=8.0)
     reserved = False
+    if provider == "OpenRouter" and (model == "openrouter/free" or model.endswith(":free")):
+        account = await openrouter_key_status(api_key)
+        if account.get("status") == "available":
+            daily = account.get("free_model_daily_requests")
+            limit = remaining = None
+            if isinstance(daily, dict):
+                try:
+                    limit = int(daily.get("limit") or daily.get("daily_limit"))
+                    remaining = int(daily.get("remaining"))
+                except (TypeError, ValueError):
+                    limit = remaining = None
+            if limit is None and isinstance(account.get("is_free_tier"), bool):
+                limit = 50 if account["is_free_tier"] else 1000
+                used = 0
+                if _quota_manager:
+                    used = int(_quota_manager.status()["providers"]["openrouter"]["requests_today"])
+                remaining = max(0, limit - used)
+            if limit and remaining is not None:
+                reserve_count = max(1, int(limit * (AIQuotaManager._reserve_fraction() if _quota_manager else 0.15)))
+                if remaining <= reserve_count:
+                    raise AIQuotaExceeded(
+                        f"OpenRouter free-model daily request window reached its safety reserve "
+                        f"({remaining} of {limit} requests remaining)."
+                    )
     if _quota_manager:
         _quota_manager.reserve(provider.lower(), model, reserved_tokens)
         reserved = True
@@ -101,9 +125,11 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                 "rate_limited" if exc.response.status_code == 429 else "error",
                 rate_limits={
                     "retry_after_seconds": exc.response.headers.get("retry-after"),
-                    "requests_remaining": exc.response.headers.get("x-ratelimit-remaining-requests"),
+                    "requests_limit": exc.response.headers.get("x-ratelimit-limit-requests") or exc.response.headers.get("x-ratelimit-limit"),
+                    "tokens_limit": exc.response.headers.get("x-ratelimit-limit-tokens"),
+                    "requests_remaining": exc.response.headers.get("x-ratelimit-remaining-requests") or exc.response.headers.get("x-ratelimit-remaining"),
                     "tokens_remaining": exc.response.headers.get("x-ratelimit-remaining-tokens"),
-                    "requests_reset": exc.response.headers.get("x-ratelimit-reset-requests"),
+                    "requests_reset": exc.response.headers.get("x-ratelimit-reset-requests") or exc.response.headers.get("x-ratelimit-reset"),
                     "tokens_reset": exc.response.headers.get("x-ratelimit-reset-tokens"),
                 }, error=f"HTTP {exc.response.status_code}", max_tokens=reserved_tokens)
             reserved = False
@@ -118,11 +144,11 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
     if _quota_manager and reserved:
         _quota_manager.record(provider.lower(), model, "success", usage,
             rate_limits={
-                "requests_limit": response.headers.get("x-ratelimit-limit-requests"),
+                "requests_limit": response.headers.get("x-ratelimit-limit-requests") or response.headers.get("x-ratelimit-limit"),
                 "tokens_limit": response.headers.get("x-ratelimit-limit-tokens"),
                 "requests_remaining": response.headers.get("x-ratelimit-remaining-requests") or response.headers.get("x-ratelimit-remaining"),
                 "tokens_remaining": response.headers.get("x-ratelimit-remaining-tokens"),
-                "requests_reset": response.headers.get("x-ratelimit-reset-requests"),
+                "requests_reset": response.headers.get("x-ratelimit-reset-requests") or response.headers.get("x-ratelimit-reset"),
                 "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
             }, max_tokens=reserved_tokens)
     report = _extract_text(payload)
@@ -231,6 +257,7 @@ async def openrouter_key_status(api_key: str = "") -> dict[str, Any]:
             "usage_monthly_usd": raw.get("usage_monthly"),
             "limit_reset": raw.get("limit_reset"),
             "is_free_tier": raw.get("is_free_tier"),
+            "free_model_daily_requests": raw.get("free_model_daily_requests"),
         }
     except httpx.HTTPStatusError as exc:
         result = {"configured": True, "status": "unavailable", "http_status": exc.response.status_code}
