@@ -1136,12 +1136,15 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    # insufficient history blocks only new entries, never changes existing positions.
    with research_lock:
     budget_frames=dict(latest_research_frames)
+    budget_metadata=dict(latest_research)
    budget_frames.update(frames)
    fresh_budget_frames={}
    for budget_symbol,budget_frame in budget_frames.items():
     try:
      budget_as_of=completed_bar_as_of(budget_frame)
-     budget_freshness=market_data_freshness(budget_as_of,timeframe)
+     budget_timeframe=(timeframe if budget_symbol in frames else
+                       budget_metadata.get(budget_symbol,{}).get("timeframe",timeframe))
+     budget_freshness=market_data_freshness(budget_as_of,budget_timeframe)
      if not budget_freshness["stale"]:
       fresh_budget_frames[budget_symbol]=budget_frame
     except (TypeError,ValueError,KeyError):
