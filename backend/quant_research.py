@@ -446,8 +446,6 @@ def predictive_direction_model(frame, horizon=5):
             "breakout_20":breakout,"return_5_pct":round(float(current.iloc[-1]["return_5"])*100,4),
             "return_20_pct":round(float(current.iloc[-1]["return_20"])*100,4)},
         "out_of_sample_accuracy":round(accuracy,4),"out_of_sample_brier":round(brier,4),
-        "baseline_brier":round(baseline_brier,4),
-        "out_of_sample_accuracy":round(accuracy,4),"out_of_sample_brier":round(brier,4),
         "baseline_brier":round(baseline_brier,4),"expected_calibration_error":round(float(ece),4),
         "model_comparison":{"logistic_calibrated_accuracy":round(accuracy,4),
             "simple_momentum_accuracy":round(momentum_accuracy,4),
