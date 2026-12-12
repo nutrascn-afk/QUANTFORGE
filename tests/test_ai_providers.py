@@ -51,3 +51,53 @@ def test_openrouter_free_tier_allows_usage_below_reserve(monkeypatch):
             "OpenRouter", providers.OPENROUTER_ENDPOINT, "test-key",
             "openrouter/free", [{"symbol": "BTC/USD"}], {},
         ))
+
+
+def test_malformed_provider_json_releases_reserved_quota(monkeypatch):
+    class TrackingQuotaManager:
+        def __init__(self):
+            self.reserved = 0
+            self.records = []
+
+        def reserve(self, *args, **kwargs):
+            self.reserved += 1
+
+        def record(self, provider, model, status, **kwargs):
+            self.reserved -= 1
+            self.records.append((provider, model, status, kwargs))
+
+    class Response:
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            raise ValueError("malformed json")
+
+    class Client:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    manager = TrackingQuotaManager()
+    monkeypatch.setattr(providers, "_quota_manager", manager)
+    monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
+
+    with pytest.raises(ValueError):
+        asyncio.run(providers._review(
+            "Groq", providers.GROQ_ENDPOINT, "test-key",
+            "openai/gpt-oss-120b", [{"symbol": "BTC/USD"}], {},
+        ))
+
+    assert manager.reserved == 0
+    assert manager.records[0][2] == "error"
+    assert manager.records[0][3]["error"] == "invalid_provider_response"
