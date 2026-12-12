@@ -56,7 +56,7 @@ class MarketData:
                 "cache_ttl_seconds": dict(self.CACHE_TTL_SECONDS),
                 "policy": "Fresh cache only; expired candles are never served as current data."}
 
-    def _candles_uncached(self, symbol, market="crypto", timeframe="1h", limit=300):
+    def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
         if not 60 <= limit <= 2000:
             raise ValueError("limit must be between 60 and 2000.")
         key = (str(symbol), str(market), str(timeframe), int(limit))
@@ -132,7 +132,7 @@ class MarketData:
             "telemetry": self.cache_status(),
         }
 
-    def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
+    def _candles_uncached(self, symbol, market="crypto", timeframe="1h", limit=300):
         if not 60 <= limit <= 2000:
             raise ValueError("limit must be between 60 and 2000.")
         if market == "crypto":
