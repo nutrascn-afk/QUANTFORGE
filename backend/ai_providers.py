@@ -165,6 +165,17 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
             reserved = False
         raise ValueError("provider returned a non-object response")
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    try:
+        report = _extract_text(payload)
+    except Exception as exc:
+        # A HTTP 200 response can still be an unusable provider payload (for
+        # example, an OpenRouter routing error with no choices). Do not count
+        # it as a successful AI review or leave its token reservation hanging.
+        if _quota_manager and reserved:
+            _quota_manager.record(provider.lower(), model, "error",
+                error=type(exc).__name__, max_tokens=reserved_tokens)
+            reserved = False
+        raise
     if _quota_manager and reserved:
         _quota_manager.record(provider.lower(), model, "success", usage,
             rate_limits={
@@ -175,7 +186,6 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                 "requests_reset": response.headers.get("x-ratelimit-reset-requests") or response.headers.get("x-ratelimit-reset"),
                 "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
             }, max_tokens=reserved_tokens)
-    report = _extract_text(payload)
     return {
         "status": "complete",
         "provider": provider,
