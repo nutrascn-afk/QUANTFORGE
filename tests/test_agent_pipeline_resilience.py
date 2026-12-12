@@ -26,7 +26,7 @@ def _install_pipeline_stubs(monkeypatch, failing_agent=None):
     monkeypatch.setattr(agents, "historical_scenario_analysis", lambda frame: {"status":"complete","scenarios":[]})
     monkeypatch.setattr(agents, "generate_all_signals", lambda frame,symbol: [])
     monkeypatch.setattr(agents, "route_signals", lambda signals,regime,volatility: [])
-    monkeypatch.setattr(agents, "liquidity_proxy", lambda frame: {"status":"complete","method":"ohlcv_proxy"})
+    monkeypatch.setattr(agents, "liquidity_proxy", lambda frame, order_book=None: {"status":"complete","method":"ohlcv_proxy"})
     monkeypatch.setattr(agents, "order_flow_analysis", lambda book: {"status":"indicative_only","note":"No order book"})
     monkeypatch.setattr(agents, "predictive_direction_model",
         lambda frame: {"status":"complete","model_direction":"neutral"})
@@ -38,7 +38,7 @@ def _install_pipeline_stubs(monkeypatch, failing_agent=None):
         lambda frames,symbol,positions: {"status":"complete","risk_scale":1.0,"method":"test"})
     monkeypatch.setattr(agents, "execution_quality",
         fail if failing_agent=="execution_quality" else
-        lambda fee,spread,slippage: {"status":"complete","estimated_round_trip_cost_bps":10})
+        lambda fee,spread,slippage,order_book=None,trade_history=None: {"status":"complete","estimated_round_trip_cost_bps":10})
     monkeypatch.setattr(agents, "trade_review", lambda trades: {"status":"complete","closed_trades":len(trades)})
     monkeypatch.setattr(agents, "black_swan_risk",
         lambda anomaly,news: {"status":"complete","level":"normal"})
