@@ -74,19 +74,21 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
     if provider == "OpenRouter":
         headers["HTTP-Referer"] = "https://quantforge-api-k6pe.onrender.com"
         headers["X-Title"] = "QUANTFORGE"
+    prompt_text = _prompt(signals, context)
     body = {
         "model": model,
         "messages": [
             {"role": "system", "content": "Eres un analista cuantitativo independiente, prudente y limitado a revisión advisory."},
-            {"role": "user", "content": _prompt(signals, context)},
+            {"role": "user", "content": prompt_text},
         ],
         "temperature": 0.1,
         "max_tokens": 900,
     }
+    reserved_tokens = body["max_tokens"] + max(1, len(prompt_text) // 4)
     timeout = httpx.Timeout(25.0, connect=8.0)
     reserved = False
     if _quota_manager:
-        _quota_manager.reserve(provider.lower(), model, body["max_tokens"])
+        _quota_manager.reserve(provider.lower(), model, reserved_tokens)
         reserved = True
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -103,24 +105,26 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                     "tokens_remaining": exc.response.headers.get("x-ratelimit-remaining-tokens"),
                     "requests_reset": exc.response.headers.get("x-ratelimit-reset-requests"),
                     "tokens_reset": exc.response.headers.get("x-ratelimit-reset-tokens"),
-                }, error=f"HTTP {exc.response.status_code}", max_tokens=body["max_tokens"])
+                }, error=f"HTTP {exc.response.status_code}", max_tokens=reserved_tokens)
             reserved = False
         raise
     except httpx.RequestError as exc:
         if _quota_manager and reserved:
             _quota_manager.record(provider.lower(), model, "error",
-                error=type(exc).__name__, max_tokens=body["max_tokens"])
+                error=type(exc).__name__, max_tokens=reserved_tokens)
             reserved = False
         raise
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     if _quota_manager and reserved:
         _quota_manager.record(provider.lower(), model, "success", usage,
             rate_limits={
+                "requests_limit": response.headers.get("x-ratelimit-limit-requests"),
+                "tokens_limit": response.headers.get("x-ratelimit-limit-tokens"),
                 "requests_remaining": response.headers.get("x-ratelimit-remaining-requests") or response.headers.get("x-ratelimit-remaining"),
                 "tokens_remaining": response.headers.get("x-ratelimit-remaining-tokens"),
                 "requests_reset": response.headers.get("x-ratelimit-reset-requests"),
                 "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
-            }, max_tokens=body["max_tokens"])
+            }, max_tokens=reserved_tokens)
     report = _extract_text(payload)
     return {
         "status": "complete",
