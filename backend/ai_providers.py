@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 import httpx
-from .ai_quota import AIQuotaExceeded
+from .ai_quota import AIQuotaExceeded, AIQuotaManager
 
 _quota_manager = None
 
