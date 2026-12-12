@@ -51,7 +51,7 @@ async def generate_content(model, prompt, generation_config, api_keys):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     errors = []
     async with httpx.AsyncClient(timeout=35) as client:
-        for key in ordered:
+        for attempt, key in enumerate(ordered):
             index = keys.index(key)
             with _lock:
                 row = _stats.setdefault(index, {"requests": 0, "successes": 0, "failures": 0, "last_error": None})
@@ -60,7 +60,7 @@ async def generate_content(model, prompt, generation_config, api_keys):
             max_tokens = int((generation_config or {}).get("maxOutputTokens", 0) or 0)
             try:
                 if _quota_manager:
-                    _quota_manager.reserve("gemini", model, max_tokens)
+                    _quota_manager.reserve("gemini", model, max_tokens, bypass_cooldown=attempt > 0)
                     reserved = True
                 response = await client.post(url, headers={"x-goog-api-key": key},
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": generation_config})
