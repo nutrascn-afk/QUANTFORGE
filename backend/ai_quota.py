@@ -37,14 +37,14 @@ class AIQuotaManager:
         today = datetime.now(timezone.utc).date().isoformat()
         return self.store.ai_quota_usage_today(provider, today)
 
-    def reserve(self, provider: str, model: str, max_tokens: int = 0) -> None:
+    def reserve(self, provider: str, model: str, max_tokens: int = 0, bypass_cooldown: bool = False) -> None:
         provider = provider.lower()
         if provider not in self.PROVIDERS:
             raise ValueError("Unknown AI provider.")
         now = datetime.now(timezone.utc)
         with self._lock:
             cooldown = self._cooldown_until.get(provider)
-            if cooldown and cooldown > now:
+            if cooldown and cooldown > now and not bypass_cooldown:
                 raise AIQuotaExceeded(f"{provider} temporarily paused after provider rate-limit response.")
             usage = self._usage(provider)
             key = (provider, now.date().isoformat())
