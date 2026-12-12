@@ -138,9 +138,9 @@ def run_backtest(frame, initial_balance=10000, fee_rate=.001, spread_bps=2,
     final_equity = cash + (quantity * final_mark if side == "long" else
                            quantity * (2 * entry - final_mark) if side == "short" else 0.0)
     curve = pd.Series(equity_curve, dtype=float)
-    returns = curve.pct_change().replace([float("inf"), -float("inf")], pd.NA).dropna()
+    returns = curve.pct_change().replace([float("inf"), -float("inf")], float("nan")).dropna()
     peak = curve.cummax() if len(curve) else pd.Series(dtype=float)
-    drawdowns = (peak - curve) / peak.replace(0, pd.NA) if len(curve) else pd.Series(dtype=float)
+    drawdowns = (peak - curve) / peak.replace(0, float("nan")) if len(curve) else pd.Series(dtype=float)
     max_drawdown = float(drawdowns.max()) if len(drawdowns) else 0.0
     pnls = [float(trade["pnl"]) for trade in trades]
     winners = [value for value in pnls if value > 0]
