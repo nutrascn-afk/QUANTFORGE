@@ -55,3 +55,63 @@ def test_exposure_limit_is_portfolio_wide():
  assert first["opened"]
  assert first["quantity"]*100<=2500+1e-9
  assert not b.open(z)["opened"]
+
+
+def test_position_sizing_rejects_non_finite_or_invalid_limits():
+    for args in [
+        (float("nan"), 100, 95, .01, .2, 0),
+        (10000, float("inf"), 95, .01, .2, 0),
+        (10000, 100, 95, float("nan"), .2, 0),
+        (10000, 100, 95, .01, 1.0, 0),
+        (10000, 100, 95, .01, .2, float("inf")),
+    ]:
+        decision = size_position(*args)
+        assert not decision.allowed and decision.quantity == 0
+
+
+def test_paper_broker_rejects_invalid_long_and_short_geometry():
+    broker = PaperBroker(fee_rate=0, spread_bps=0, slippage_bps=0)
+    invalid_long = Signal("BAD-LONG", "long", 100, 101, 110, .8, "test", "bad stop")
+    invalid_short = Signal("BAD-SHORT", "short", 100, 90, 110, .8, "test", "bad target")
+    assert not broker.open(invalid_long)["opened"]
+    assert not broker.open(invalid_short)["opened"]
+    assert not broker.positions
+
+
+def test_paper_broker_rejects_non_finite_signal_and_risk_scale():
+    broker = PaperBroker(fee_rate=0, spread_bps=0, slippage_bps=0)
+    signal = Signal("NAN", "long", float("nan"), 90, 110, .8, "test", "bad price")
+    valid = Signal("VALID", "long", 100, 90, 110, .8, "test", "valid")
+    assert not broker.open(signal)["opened"]
+    assert not broker.open(valid, risk_scale=float("nan"))["opened"]
+    assert not broker.positions
+
+
+def test_invalid_mark_or_close_price_never_corrupts_or_discards_position():
+    broker = PaperBroker(fee_rate=0, spread_bps=0, slippage_bps=0)
+    signal = Signal("SAFE", "long", 100, 90, 110, .8, "test", "valid")
+    assert broker.open(signal)["opened"]
+    assert broker.mark("SAFE", float("nan"))["closed"] is False
+    assert broker.close("SAFE", float("inf"))["closed"] is False
+    assert "SAFE" in broker.positions
+    assert broker.state()["equity"] is not None
+
+
+def test_persistent_pause_is_a_kill_switch_and_blocks_new_entries():
+    broker = PaperBroker(fee_rate=0, spread_bps=0, slippage_bps=0)
+    broker.paused = True
+    signal = Signal("STOPPED", "long", 100, 90, 110, .8, "test", "valid")
+    assert not broker.open(signal)["opened"]
+    snapshot = broker.export_state()
+    restored = PaperBroker()
+    restored.restore_state(snapshot)
+    assert restored.risk_status()["kill_switch_active"] is True
+    assert not restored.open(signal)["opened"]
+
+
+def test_restore_rejects_non_finite_persisted_marks():
+    broker = PaperBroker()
+    snapshot = broker.export_state()
+    snapshot["marks"] = {"BTC/USD": float("nan")}
+    with pytest.raises(ValueError):
+        PaperBroker().restore_state(snapshot)
