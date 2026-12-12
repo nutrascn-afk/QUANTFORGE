@@ -24,7 +24,7 @@ def _duration_seconds(value: Any) -> float | None:
         return max(0.0, float(raw))
     except ValueError:
         pass
-    parts = re.findall(r"(\\d+(?:\\.\\d+)?)(ms|s|m|h)", raw)
+    parts = re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", raw)
     if not parts:
         return None
     scale = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
