@@ -67,3 +67,44 @@ def test_old_paper_snapshots_restore_with_position_intelligence_defaults():
     restored_position = restored.positions["OLD"]
     assert restored_position.initial_stop == 90.0
     assert restored_position.best_price == 100.0
+    assert restored_position.initial_stop_estimated is True
+
+
+
+def test_legacy_positions_with_already_trailed_stops_restore_safely():
+    broker = PaperBroker()
+    snapshot = broker.export_state()
+    snapshot["positions"] = [
+        {
+            "symbol": "OLD-LONG", "side": "long", "quantity": 1.0, "entry": 100.0,
+            "stop": 105.0, "target": 130.0, "margin": 100.0, "entry_fee": 0.0,
+            "opened_at": datetime.now(timezone.utc).isoformat(), "strategy": "legacy",
+        },
+        {
+            "symbol": "OLD-SHORT", "side": "short", "quantity": 1.0, "entry": 100.0,
+            "stop": 95.0, "target": 70.0, "margin": 100.0, "entry_fee": 0.0,
+            "opened_at": datetime.now(timezone.utc).isoformat(), "strategy": "legacy",
+        },
+    ]
+    restored = PaperBroker()
+    restored.restore_state(snapshot)
+    assert restored.positions["OLD-LONG"].initial_stop_estimated is True
+    assert restored.positions["OLD-SHORT"].initial_stop_estimated is True
+
+
+def test_legacy_long_and_short_positions_keep_atr_trailing_without_fake_r():
+    long = position(best=110)
+    long.initial_stop = 105.0
+    long.stop = 105.0
+    long.initial_stop_estimated = True
+    long_result = assess_position(long, 110.0, atr_value=2.0)
+    assert long_result["r_multiple"] is None
+    assert long_result["risk_reference_quality"] == "estimated_legacy_stop"
+    assert long_result["proposed_stop"] == 106.0
+
+    short = position(side="short", stop=95, best=90)
+    short.initial_stop = 95.0
+    short.initial_stop_estimated = True
+    short_result = assess_position(short, 90.0, atr_value=2.0)
+    assert short_result["r_multiple"] is None
+    assert short_result["proposed_stop"] == 94.0
