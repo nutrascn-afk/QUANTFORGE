@@ -23,6 +23,45 @@ def configure_quota_manager(manager):
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 GROQ_FREE_MODELS = {"openai/gpt-oss-120b"}
+OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+_openrouter_free_models_cache = {"checked_at": 0.0, "models": []}
+
+class OpenRouterNoFreeModel(RuntimeError):
+    """OpenRouter free router has no usable free route."""
+
+
+async def openrouter_free_models(api_key: str = "", limit: int = 3) -> list[str]:
+    """Discover only catalogued zero-price models whose IDs are explicitly free."""
+    now = time.monotonic()
+    cached = _openrouter_free_models_cache
+    if cached["models"] and now - cached["checked_at"] < 300:
+        return cached["models"][:limit]
+    try:
+        headers = {"Authorization": f"Bearer {api_key.strip()}"} if api_key.strip() else {}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+            response = await client.get(OPENROUTER_MODELS_ENDPOINT, headers=headers)
+            response.raise_for_status()
+            payload = response.json()
+        rows = payload.get("data", []) if isinstance(payload, dict) else []
+        candidates = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            model_id = row.get("id")
+            pricing = row.get("pricing") or {}
+            if not isinstance(model_id, str) or not model_id.endswith(":free"):
+                continue
+            try:
+                free_price = float(pricing.get("prompt")) == 0 and float(pricing.get("completion")) == 0
+            except (TypeError, ValueError):
+                continue
+            if free_price and model_id not in candidates:
+                candidates.append(model_id)
+        candidates.sort()
+        _openrouter_free_models_cache.update({"checked_at": now, "models": candidates})
+        return candidates[:limit]
+    except (httpx.RequestError, httpx.HTTPStatusError, ValueError, TypeError):
+        return []
 
 
 def _extract_text(payload: dict[str, Any]) -> str:
