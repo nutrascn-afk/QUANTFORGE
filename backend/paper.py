@@ -19,11 +19,19 @@ class Position:
     strategy: str
     initial_stop: float | None = None
     best_price: float | None = None
+    initial_stop_estimated: bool = False
 
     def __post_init__(self):
-        # Backward-compatible defaults for snapshots created before position intelligence.
+        # Old snapshots stored only the current stop, which may already trail
+        # through entry. Keep them loadable and mark the original R reference
+        # as estimated rather than treating a profitable stop as the initial risk.
         if self.initial_stop is None:
             self.initial_stop = float(self.stop)
+            self.initial_stop_estimated = True
+        if self.side == "long" and self.initial_stop >= self.entry:
+            self.initial_stop_estimated = True
+        elif self.side == "short" and self.initial_stop <= self.entry:
+            self.initial_stop_estimated = True
         if self.best_price is None:
             self.best_price = float(self.entry)
 
@@ -96,10 +104,16 @@ class PaperBroker:
                     or position.stop <= 0 or position.target <= 0
                     or position.margin < 0 or position.entry_fee < 0):
                 raise ValueError("Invalid persisted paper position.")
-            if position.side == "long" and not position.initial_stop < position.entry < position.target:
-                raise ValueError("Persisted long position has invalid initial stop/target geometry.")
-            if position.side == "short" and not position.target < position.entry < position.initial_stop:
-                raise ValueError("Persisted short position has invalid initial stop/target geometry.")
+            if position.side == "long":
+                if not position.entry < position.target or position.stop >= position.target:
+                    raise ValueError("Persisted long position has invalid stop/target geometry.")
+                if not position.initial_stop_estimated and not position.initial_stop < position.entry:
+                    raise ValueError("Persisted long position has invalid initial stop geometry.")
+            if position.side == "short":
+                if not position.target < position.entry or position.stop <= position.target:
+                    raise ValueError("Persisted short position has invalid stop/target geometry.")
+                if not position.initial_stop_estimated and not position.initial_stop > position.entry:
+                    raise ValueError("Persisted short position has invalid initial stop geometry.")
             if position.side == "long" and position.best_price < position.entry:
                 raise ValueError("Persisted long position has invalid best price.")
             if position.side == "short" and position.best_price > position.entry:
@@ -258,7 +272,8 @@ class PaperBroker:
         self.cash -= margin + fee
         self.positions[symbol] = Position(
             symbol, side, quantity, px, stop, target, margin, fee,
-            datetime.now(timezone.utc).isoformat(), str(getattr(signal, "strategy", "unknown"))
+            datetime.now(timezone.utc).isoformat(), str(getattr(signal, "strategy", "unknown")),
+            initial_stop=stop, best_price=px, initial_stop_estimated=False
         )
         self.marks[symbol] = px
         return {"opened": True, "quantity": quantity, "execution_price": px,
