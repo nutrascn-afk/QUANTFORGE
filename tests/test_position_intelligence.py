@@ -108,3 +108,14 @@ def test_legacy_long_and_short_positions_keep_atr_trailing_without_fake_r():
     short_result = assess_position(short, 90.0, atr_value=2.0)
     assert short_result["r_multiple"] is None
     assert short_result["proposed_stop"] == 94.0
+
+
+
+def test_legacy_breakeven_stop_with_unknown_initial_risk_still_trails_safely():
+    legacy = position(best=110)
+    legacy.stop = 100.0
+    legacy.initial_stop = 100.0
+    legacy.initial_stop_estimated = True
+    result = assess_position(legacy, 110.0, atr_value=2.0)
+    assert result["r_multiple"] is None
+    assert result["proposed_stop"] == 106.0
