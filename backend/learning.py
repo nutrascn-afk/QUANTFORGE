@@ -7,6 +7,8 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
+import pandas as pd
+
 
 def _number(value):
     try:
@@ -143,3 +145,43 @@ def shadow_champion_decision(current, candidate, minimum_trades=20):
                 return {"action": "rollback_shadow", "restored": None,
                         "reason": "New validation materially worsened; shadow champion cleared."}
     return {"action": "retain_shadow", "reason": "Candidate passed the guarded comparison; human approval is still required."}
+
+
+def detect_market_regime_drift(frame, symbol="unknown", recent_window=20, reference_window=60):
+    """Flag material shifts in recent return/volatility behavior; diagnostic, not a forecast."""
+    if frame is None or "close" not in frame or len(frame) < recent_window + reference_window + 1:
+        return {"symbol": symbol, "status": "insufficient_data"}
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    returns = close.pct_change().replace([float("inf"), float("-inf")], float("nan")).dropna()
+    if len(returns) < recent_window + reference_window:
+        return {"symbol": symbol, "status": "insufficient_data"}
+    recent = returns.iloc[-recent_window:]
+    reference = returns.iloc[-(recent_window + reference_window):-recent_window]
+    recent_vol = _number(recent.std(ddof=1))
+    reference_vol = _number(reference.std(ddof=1))
+    recent_mean = _number(recent.mean())
+    reference_mean = _number(reference.mean())
+    if None in (recent_vol, reference_vol, recent_mean, reference_mean):
+        return {"symbol": symbol, "status": "invalid_data"}
+    ratio = recent_vol / max(reference_vol, 1e-12)
+    mean_shift = abs(recent_mean - reference_mean) / max(reference_vol, 1e-12)
+    if ratio >= 1.8:
+        status = "volatility_expansion"
+    elif ratio <= 0.55:
+        status = "volatility_compression"
+    elif mean_shift >= 1.0:
+        status = "directional_behavior_shift"
+    else:
+        status = "stable"
+    return {
+        "symbol": symbol, "status": status,
+        "recent_volatility": round(recent_vol, 6),
+        "reference_volatility": round(reference_vol, 6),
+        "volatility_ratio": round(ratio, 3),
+        "recent_mean_return": round(recent_mean, 6),
+        "reference_mean_return": round(reference_mean, 6),
+        "mean_shift_in_reference_sigmas": round(mean_shift, 3),
+        "recent_observations": int(len(recent)),
+        "reference_observations": int(len(reference)),
+        "warning": "Regime-shift diagnostic only; not a forecast or execution instruction.",
+    }
