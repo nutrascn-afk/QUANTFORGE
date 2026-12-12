@@ -25,7 +25,7 @@ def test_predictive_forecast_has_purged_chronology_uncertainty_and_invalidation(
     result = predictive_direction_model(synthetic_market_frame(), horizon=5)
     assert result["status"] == "complete"
     assert result["purged_bars_per_boundary"] == 5
-    assert result["train_samples"] + 5 <= result["calibration_samples"] + result["train_samples"] + 5
+    assert result["train_samples"] + result["calibration_samples"] + result["test_samples"] + 10 == result["sample_size"]
     assert result["test_samples"] >= 30
     assert 0 <= result["probability_up"] <= 1
     assert result["return_interval_pct"]["q10"] <= result["return_interval_pct"]["q90"]
