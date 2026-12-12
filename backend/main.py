@@ -5,6 +5,8 @@ from pathlib import Path
 from contextlib import asynccontextmanager,suppress
 from threading import Lock,RLock
 import hmac
+import hashlib
+import json
 from datetime import datetime,timezone
 from fastapi import FastAPI,HTTPException,Query,Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +28,7 @@ from .backtest import run_backtest
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
+from .learning import analyse_closed_trades,detect_market_regime_drift,shadow_champion_decision
 from .telegram import notify, configure_webhook, verify_webhook_secret
 from .agent_telemetry import agent_health_status, build_agent_record
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
@@ -215,21 +218,139 @@ async def run_daily_ai_review():
     store.log("ai_daily_review",report)
     return report
 
+def _experiment_id(experiment):
+    raw=json.dumps({"name":experiment.get("name"),"params":experiment.get("params")},sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _aggregate_experiment(markets, experiment):
+    rows=[]
+    for market,result in markets.items():
+        match=next((item for item in (result.get("experiments") or [])
+                    if item.get("name")==experiment.get("name")
+                    and item.get("params")==experiment.get("params")),None)
+        if match:
+            rows.append({"market":market,**match})
+    complete=len(rows)==6
+    metrics=[item.get("walk_forward") or {} for item in rows]
+    total_trades=sum(int(item.get("oos_trades",0) or 0) for item in metrics)
+    def mean(key):
+        values=[float(item[key]) for item in metrics if isinstance(item.get(key),(int,float))]
+        return round(sum(values)/len(values),4) if values else None
+    eligible=(complete and all(item.get("status")=="eligible_for_human_review" for item in rows)
+              and total_trades>=120)
+    status="eligible_for_human_review" if eligible else (
+        "insufficient_market_coverage" if not complete or total_trades<120 else
+        "did_not_pass_all_market_validation")
+    return {
+        "experiment_id":_experiment_id(experiment),
+        "name":experiment.get("name"),"hypothesis":experiment.get("hypothesis"),
+        "params":experiment.get("params"),"status":status,
+        "walk_forward":{
+            "markets_tested":len(rows),"markets_required":6,"oos_trades":total_trades,
+            "average_return_pct":mean("average_return_pct"),
+            "baseline_average_return_pct":mean("baseline_average_return_pct"),
+            "average_max_drawdown":mean("average_max_drawdown"),
+            "baseline_average_max_drawdown":mean("baseline_average_max_drawdown"),
+            "average_expectancy":mean("average_expectancy"),
+        },
+        "per_market":[{"market":item["market"],"status":item.get("status"),
+                       "walk_forward":item.get("walk_forward")} for item in rows],
+        "note":"Human approval required. This is a research-only shadow benchmark and never changes production strategy settings.",
+    }
+
+
+def last_ai_shadow_champion():
+    for event in store.recent(2000):
+        if event.get("kind") not in {"ai_shadow_champion","ai_shadow_rollback"}:
+            continue
+        try:
+            payload=json.loads(event.get("payload") or "{}") if isinstance(event.get("payload"),str) else event.get("payload") or {}
+        except (TypeError,ValueError):
+            continue
+        if event.get("kind")=="ai_shadow_rollback":
+            return payload.get("restored")
+        return payload if payload.get("status")=="shadow_approved" else None
+    return None
+
+
+def learning_report():
+    trades=[]
+    for event in reversed(store.recent(2000)):
+        if event.get("kind")!="trade":continue
+        try:
+            payload=json.loads(event.get("payload") or "{}") if isinstance(event.get("payload"),str) else event.get("payload") or {}
+            if isinstance(payload,dict):trades.append({**payload,"closed_at":event.get("ts")})
+        except (TypeError,ValueError):
+            continue
+    report=analyse_closed_trades(trades,minimum_group=5,window=10)
+    with research_lock:
+        frames=dict(latest_research_frames)
+        metadata=dict(latest_research)
+    regimes=[]
+    for symbol,frame in frames.items():
+        meta=metadata.get(symbol,{})
+        try:
+            as_of=completed_bar_as_of(frame)
+            freshness=market_data_freshness(as_of,meta.get("timeframe",settings.scan_timeframe))
+            if freshness["stale"]:
+                regimes.append({"symbol":symbol,"status":"stale_data","age_seconds":freshness["age_seconds"]})
+                continue
+            regime=detect_market_regime_drift(frame,symbol)
+            regime["data_as_of"]=as_of.isoformat() if hasattr(as_of,"isoformat") else str(as_of)
+            regimes.append(regime)
+        except (TypeError,ValueError,KeyError):
+            regimes.append({"symbol":symbol,"status":"invalid_data"})
+    report["market_regime_changes"]=regimes
+    report["market_regime_summary"]={
+        "symbols_observed":len(regimes),
+        "symbols_with_shift":sum(1 for item in regimes if item.get("status") in {
+            "volatility_expansion","volatility_compression","directional_behavior_shift"}),
+        "stale_or_unavailable":sum(1 for item in regimes if item.get("status") in {"stale_data","insufficient_data","invalid_data"}),
+    }
+    return report
+
+
 async def run_ai_experiment_cycle():
     summary=store.daily_review_summary(limit=200)
+    learning=learning_report()
     if summary.get("closed_trades",0)<10:
         result={"status":"insufficient_trade_history","experiments":[],"closed_trades":summary.get("closed_trades",0),
+                "learning":learning,
                 "note":"Se necesitan al menos 10 operaciones cerradas para proponer experimentos."}
     else:
-        proposals=await propose_experiments(summary,settings.gemini_model,settings.gemini_api_keys)
+        proposals=await propose_experiments({**summary,"learning":learning},settings.gemini_model,settings.gemini_api_keys)
+        shadow=last_ai_shadow_champion()
+        shadow_proposal=None
+        research_proposals=list(proposals)
+        if shadow and shadow.get("params"):
+            shadow_proposal={"name":"Previously approved shadow benchmark",
+                "hypothesis":"Revalidate the current research-only champion.","params":shadow["params"]}
+            research_proposals.append(shadow_proposal)
         market_results={}
         for market,symbols in automatic_scan_universe().items():
             market_results[market]=evaluate_experiments(market_data,symbols[:5],market,settings.scan_timeframe,
                 settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
-                settings.risk_per_trade,proposals)
-        result={"status":"completed","markets":market_results,"experiments":proposals,
-                "closed_trades":summary["closed_trades"],
-                "policy":"All six markets evaluated where historical data is available; no automatic strategy activation."}
+                settings.risk_per_trade,research_proposals)
+        candidates=[_aggregate_experiment(market_results,proposal) for proposal in proposals]
+        shadow_review=None
+        if shadow_proposal:
+            shadow_candidate=_aggregate_experiment(market_results,shadow_proposal)
+            decision=shadow_champion_decision(shadow,shadow_candidate)
+            shadow_review={"candidate":shadow_candidate,"decision":decision}
+            if decision.get("action")!="retain_shadow":
+                restored=decision.get("restored")
+                store.log("ai_shadow_rollback",{"status":"rolled_back" if restored else "cleared",
+                    "restored":restored,"reason":decision.get("reason"),
+                    "failed_validation":shadow_candidate.get("walk_forward")})
+                shadow=restored
+            else:
+                store.log("ai_shadow_validation",{"experiment_id":shadow.get("experiment_id"),
+                    "validation":shadow_candidate.get("walk_forward"),"decision":decision})
+        result={"status":"completed","markets":market_results,"experiments":candidates,
+                "closed_trades":summary["closed_trades"],"learning":learning,
+                "shadow_champion":shadow,"shadow_review":shadow_review,
+                "policy":"Six-market expanding walk-forward; all-market human approval required. Shadow configurations never affect production execution."}
     store.log("ai_experiment_cycle",result)
     return result
 
@@ -1038,10 +1159,40 @@ def ai_review_status():
             "key_pool":key_pool_status(settings.gemini_api_keys), "model":settings.gemini_model,"schedule":"Daily at 23:55 UTC",
             "last_review":store.last_daily_review(),"trade_summary":store.daily_review_summary(limit=100)}
 
+@app.get("/api/ai/learning")
+def ai_learning_status():
+    return {"learning":learning_report(),"shadow_champion":last_ai_shadow_champion(),
+            "last_cycle":last_ai_experiment_cycle(),
+            "policy":"Read-only paper-trade learning; no production parameter changes."}
+
+
 @app.get("/api/ai/experiments")
 def ai_experiment_status():
     return {"enabled":settings.ai_daily_review_enabled,"last_cycle":last_ai_experiment_cycle(),
-            "policy":"Paper-only experiments; no automatic strategy activation."}
+            "shadow_champion":last_ai_shadow_champion(),
+            "policy":"Six-market walk-forward research; explicit human approval required for a shadow benchmark. Production strategy remains unchanged."}
+
+
+@app.post("/api/ai/experiments/{experiment_id}/approve")
+def approve_ai_shadow_experiment(experiment_id:str):
+    cycle=last_ai_experiment_cycle()
+    if not cycle or cycle.get("status")!="completed":
+        raise HTTPException(409,"No completed experiment cycle is available.")
+    candidate=next((item for item in cycle.get("experiments",[])
+                    if item.get("experiment_id")==experiment_id),None)
+    if not candidate:
+        raise HTTPException(404,"Experiment not found in the latest cycle.")
+    if candidate.get("status")!="eligible_for_human_review":
+        raise HTTPException(409,"Only candidates passing all six market walk-forward validations can be approved.")
+    previous=last_ai_shadow_champion()
+    champion={"status":"shadow_approved","experiment_id":candidate["experiment_id"],
+        "name":candidate.get("name"),"params":candidate.get("params"),
+        "validation":candidate.get("walk_forward"),"approved_at":datetime.now(timezone.utc).isoformat(),
+        "previous":previous,
+        "execution_policy":"Research-only shadow benchmark. Never loaded by the production strategy or paper broker."}
+    store.log("ai_shadow_champion",champion)
+    return {"approved":True,"shadow_champion":champion,
+            "production_changed":False,"note":"Approved as a research-only benchmark; production parameters and active positions are untouched."}
 
 @app.post("/api/ai/experiments")
 async def ai_experiments_now():
