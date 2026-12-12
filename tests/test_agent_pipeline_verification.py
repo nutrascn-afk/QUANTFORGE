@@ -52,7 +52,7 @@ def test_all_twenty_core_agents_execute_and_report_a_stage(monkeypatch):
 
     result = agents.AgentPipeline().run(
         _ohlcv_frame(), "BTC/USD", market_frames={"BTC/USD": _ohlcv_frame()},
-        news_items=[], open_positions={}, trade_history=[], timeframe="1h",
+        news_items=[], position=object(), open_positions={}, trade_history=[], timeframe="1h",
         order_book=None, macro_context={"status": "complete", "indicators": []},
     )
 
