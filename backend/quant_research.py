@@ -90,7 +90,8 @@ def liquidity_proxy(frame, order_book=None):
                 "method":"Validated public order-book snapshot plus OHLCV turnover"}
     if book:
         return {"status":"complete",**base,
-            **{key:round(value,6 if key=="depth_imbalance" else 3 if key=="spread_bps" else 2)
+            **{key:round(value,8 if key in {"best_bid","best_ask","mid_price"} else
+                            6 if key=="depth_imbalance" else 3 if key=="spread_bps" else 2)
                for key,value in book.items()},
             "method":"Live public top-of-book spread and multi-level quote depth plus reported OHLCV turnover.",
             "warning":"A point-in-time public book can change immediately; depth is not a guaranteed fill."}
@@ -146,7 +147,8 @@ def execution_quality(fee_rate,spread_bps,slippage_bps,order_book=None,trade_his
             "median_observed_paper_fee_bps":round(float(pd.Series(paper_fees).median()),3) if paper_fees else None,
             "note":"Observed top-of-book spread when supplied; commissions are audited from closed paper trades. Slippage remains a configured paper-model assumption, not a live fill measurement."}
     if book:
-        result.update({key:round(value,6 if key=="depth_imbalance" else 3 if key=="spread_bps" else 2)
+        result.update({key:round(value,8 if key in {"best_bid","best_ask","mid_price"} else
+                                      6 if key=="depth_imbalance" else 3 if key=="spread_bps" else 2)
                        for key,value in book.items()})
     return result
 
