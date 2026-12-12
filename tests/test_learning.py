@@ -44,12 +44,12 @@ def test_shadow_candidate_needs_eligibility_and_oos_sample():
 
 def test_shadow_automatically_rolls_back_research_champion_if_validation_worsens():
     current = {
-        "validation": {"average_return_pct": 2.0, "average_max_drawdown": .08},
+        "validation": {"average_return_pct": 2.0, "average_max_drawdown": .08, "markets_tested": 6, "markets_required": 6, "oos_trades": 150},
         "previous": {"params": {"fast_period": 10}, "validation": {"average_return_pct": 1.5, "average_max_drawdown": .07}},
     }
     candidate = {
         "status": "eligible_for_human_review",
-        "walk_forward": {"oos_trades": 30, "average_return_pct": .5, "average_max_drawdown": .12},
+        "walk_forward": {"markets_tested": 6, "markets_required": 6, "oos_trades": 150, "average_return_pct": .5, "average_max_drawdown": .12},
     }
     result = shadow_champion_decision(current, candidate)
     assert result["action"] == "rollback_shadow"
@@ -59,6 +59,19 @@ def test_shadow_automatically_rolls_back_research_champion_if_validation_worsens
 def test_shadow_never_promotes_to_production():
     candidate = {
         "status": "eligible_for_human_review",
-        "walk_forward": {"oos_trades": 30, "average_return_pct": 2, "average_max_drawdown": .05},
+        "walk_forward": {"markets_tested": 6, "markets_required": 6, "oos_trades": 150, "average_return_pct": 2, "average_max_drawdown": .05},
     }
     assert shadow_champion_decision(None, candidate)["action"] == "retain_shadow"
+
+
+def test_shadow_does_not_rollback_on_incomplete_market_data():
+    current = {
+        "validation": {"average_return_pct": 2.0, "average_max_drawdown": .08},
+        "previous": {"params": {"fast_period": 10}},
+    }
+    candidate = {
+        "status": "insufficient_market_coverage",
+        "walk_forward": {"markets_tested": 3, "markets_required": 6, "oos_trades": 50},
+    }
+    result = shadow_champion_decision(current, candidate)
+    assert result["action"] == "retain_shadow"
