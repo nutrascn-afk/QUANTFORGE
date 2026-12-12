@@ -2,7 +2,8 @@ name: QUANTFORGE Render keepalive
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    # Offset from minute 0 to reduce GitHub Actions high-load scheduling delays.
+    - cron: "2-57/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -22,9 +23,12 @@ jobs:
           HEALTH_URL: https://quantforge-api-k6pe.onrender.com/api/health
         run: |
           for attempt in 1 2 3; do
-            if curl --fail --silent --show-error --max-time 25 "$HEALTH_URL"; then
-              echo
-              exit 0
+            if response=$(curl --fail --silent --show-error --max-time 25 "$HEALTH_URL"); then
+              echo "$response"
+              if echo "$response" | jq -e '.status == "ok" and .mode == "paper-only" and .live_trading == false and .autorun == true' >/dev/null; then
+                exit 0
+              fi
+              echo "Health endpoint responded, but paper-only or autorun assertions failed."
             fi
             echo "Health check attempt $attempt failed."
             sleep 10
