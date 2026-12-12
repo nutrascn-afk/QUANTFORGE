@@ -1117,9 +1117,9 @@ AGENT_ROSTER=[
  ("execution_quality","Execution Quality","estimated_costs"),
  ("trade_review","Trade Review","automatic"),
  ("black_swan","Black Swan Risk","heuristic_alerts"),
- ("ai_decision_support","Gemini Decision Support","on_demand"),
- ("ai_groq_reviewer","Groq Independent Reviewer","on_demand"),
- ("ai_openrouter_reviewer","OpenRouter Independent Reviewer","on_demand"),
+ ("ai_decision_support","Gemini Decision Support","scheduled_and_on_demand"),
+ ("ai_groq_reviewer","Groq Independent Reviewer","scheduled_and_on_demand"),
+ ("ai_openrouter_reviewer","OpenRouter Independent Reviewer","scheduled_and_on_demand"),
 ]
 
 @app.get("/api/agents")

@@ -5,14 +5,18 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-HEALTHY_STATUSES = {
-    "complete", "historical_conditional_statistics", "proxy_only",
-    "estimated", "indicative_only", "small_sample", "throttled",
-    "normal",
-}
+HEALTHY_STATUSES = {"complete", "normal"}
 IDLE_STATUSES = {
-    "idle", "insufficient_data", "configured_on_demand",
+    "idle", "insufficient_data", "insufficient_sample",
+    "insufficient_calibration_sample", "configured_on_demand",
     "not_configured", "unavailable", "pending",
+}
+# These statuses contain a usable but explicitly limited result. They must not
+# appear green/healthy in the dashboard: the limitation is operationally relevant.
+DEGRADED_STATUSES = {
+    "historical_conditional_statistics", "proxy_only", "estimated",
+    "indicative_only", "small_sample", "throttled", "partial",
+    "invalid_data", "stale_data", "blocked",
 }
 
 
@@ -41,6 +45,8 @@ def agent_health_status(status: str | None) -> str:
         return "idle"
     if normalized in HEALTHY_STATUSES:
         return "active"
+    if normalized in DEGRADED_STATUSES:
+        return "degraded"
     return "degraded"
 
 

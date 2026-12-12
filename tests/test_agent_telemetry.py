@@ -47,3 +47,33 @@ def test_agent_record_is_bounded_and_keeps_run_metadata():
 
 def test_unknown_agent_status_is_not_reported_as_healthy():
     assert agent_health_status("unexpected_provider_state") == "degraded"
+
+
+
+def test_limited_evidence_is_never_reported_as_fully_healthy():
+    for status in (
+        "proxy_only",
+        "estimated",
+        "indicative_only",
+        "small_sample",
+        "historical_conditional_statistics",
+        "throttled",
+        "partial",
+        "invalid_data",
+        "stale_data",
+        "blocked",
+    ):
+        assert agent_health_status(status) == "degraded", status
+
+
+def test_missing_inputs_are_idle_not_successful():
+    for status in (
+        "unavailable",
+        "insufficient_data",
+        "insufficient_sample",
+        "insufficient_calibration_sample",
+        "configured_on_demand",
+        "not_configured",
+        "pending",
+    ):
+        assert agent_health_status(status) == "idle", status
