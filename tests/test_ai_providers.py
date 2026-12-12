@@ -222,7 +222,7 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
     monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
 
     models = asyncio.run(providers.openrouter_free_models("test-key"))
-    assert models == ["~recursive/flint-latest:free", "vendor/free-model:free"]
+    assert models == ["vendor/free-model:free", "~recursive/flint-latest:free"]
 
 
 def test_openrouter_empty_router_choices_triggers_free_model_fallback(monkeypatch):
