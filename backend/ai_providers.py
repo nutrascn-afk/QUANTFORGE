@@ -201,6 +201,45 @@ async def run_independent_reviews(signals: list[dict], context: Any,
     }
 
 
+_openrouter_key_status_cache = {"checked_at": 0.0, "data": None}
+
+
+async def openrouter_key_status(api_key: str = "") -> dict[str, Any]:
+    """Read-only OpenRouter key budget endpoint; never returns or logs the API key."""
+    if not api_key.strip():
+        return {"configured": False, "status": "not_configured"}
+    now = time.monotonic()
+    cached = _openrouter_key_status_cache
+    if cached["data"] is not None and now - cached["checked_at"] < 60:
+        return cached["data"]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(6.0, connect=3.0)) as client:
+            response = await client.get(
+                "https://openrouter.ai/api/v1/key",
+                headers={"Authorization": f"Bearer {api_key.strip()}"},
+            )
+            response.raise_for_status()
+            raw = response.json().get("data") or {}
+        result = {
+            "configured": True,
+            "status": "available",
+            "limit_usd": raw.get("limit"),
+            "limit_remaining_usd": raw.get("limit_remaining"),
+            "usage_usd": raw.get("usage"),
+            "usage_daily_usd": raw.get("usage_daily"),
+            "usage_weekly_usd": raw.get("usage_weekly"),
+            "usage_monthly_usd": raw.get("usage_monthly"),
+            "limit_reset": raw.get("limit_reset"),
+            "is_free_tier": raw.get("is_free_tier"),
+        }
+    except httpx.HTTPStatusError as exc:
+        result = {"configured": True, "status": "unavailable", "http_status": exc.response.status_code}
+    except (httpx.RequestError, ValueError, TypeError):
+        result = {"configured": True, "status": "unavailable"}
+    _openrouter_key_status_cache.update({"checked_at": now, "data": result})
+    return result
+
+
 def provider_status(groq_api_key: str = "", groq_model: str = "llama-3.3-70b-versatile",
                     openrouter_api_key: str = "", openrouter_model: str = "openrouter/free") -> dict:
     return {
