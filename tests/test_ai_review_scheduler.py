@@ -64,16 +64,16 @@ def test_automatic_ai_review_runs_three_perspectives_and_persists_consensus(monk
         "committee_size": 3,
         "reviews": [
             {"role": "quant_strategist", "status": "complete",
-             "report": '{"verdict":"review_only"}'},
+             "report": '{"assessment":"review","strongest_evidence":"paper evidence","main_risks":[],"missing_information":[],"verdict":"review_only"}'},
             {"role": "skeptical_challenger", "status": "complete",
-             "report": '{"verdict":"review_only"}'},
+             "report": '{"assessment":"review","strongest_evidence":"paper evidence","main_risks":[],"missing_information":[],"verdict":"review_only"}'},
             {"role": "risk_officer", "status": "complete",
-             "report": '{"verdict":"review_only"}'},
+             "report": '{"assessment":"review","strongest_evidence":"paper evidence","main_risks":[],"missing_information":[],"verdict":"review_only"}'},
         ],
     }
     independent = {
         "providers": {
-            "groq": {"status": "complete", "report": '{"verdict":"review_only"}'},
+            "groq": {"status": "complete", "report": '{"assessment":"review","strongest_evidence":"paper evidence","main_risks":[],"missing_information":[],"verdict":"review_only"}'},
             "openrouter": {"status": "not_configured"},
         },
         "successful_independent_providers": 1,
