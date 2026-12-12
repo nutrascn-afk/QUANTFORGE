@@ -22,6 +22,7 @@ class AIQuotaManager:
         self.store = store
         self._lock = threading.RLock()
         self._reserved: dict[tuple[str, str], int] = {}
+        self._reserved_tokens: dict[tuple[str, str], int] = {}
         self._cooldown_until: dict[str, datetime] = {}
 
     @staticmethod
@@ -50,11 +51,13 @@ class AIQuotaManager:
             pending = self._reserved.get(key, 0)
             request_cap = self._cap(provider, "REQUESTS")
             token_cap = self._cap(provider, "TOKENS")
+            pending_tokens = self._reserved_tokens.get(key, 0)
             if request_cap and usage["requests"] + pending + 1 > request_cap:
                 raise AIQuotaExceeded(f"{provider} configured daily request budget exhausted.")
-            if token_cap and usage["tokens"] + max(0, int(max_tokens)) > token_cap:
+            if token_cap and usage["tokens"] + pending_tokens + max(0, int(max_tokens)) > token_cap:
                 raise AIQuotaExceeded(f"{provider} configured daily token budget exhausted.")
             self._reserved[key] = pending + 1
+            self._reserved_tokens[key] = pending_tokens + max(0, int(max_tokens))
 
     def record(self, provider: str, model: str, status: str,
                usage: dict[str, Any] | None = None,
@@ -66,6 +69,7 @@ class AIQuotaManager:
         key = (provider, now.date().isoformat())
         with self._lock:
             self._reserved[key] = max(0, self._reserved.get(key, 0) - 1)
+            self._reserved_tokens[key] = max(0, self._reserved_tokens.get(key, 0) - max(0, int(max_tokens)))
             retry_after = (rate_limits or {}).get("retry_after_seconds")
             if status == "rate_limited":
                 try:
