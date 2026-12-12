@@ -23,6 +23,45 @@ def configure_quota_manager(manager):
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 GROQ_FREE_MODELS = {"openai/gpt-oss-120b"}
+OPENROUTER_MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+_openrouter_free_models_cache = {"checked_at": 0.0, "models": []}
+
+class OpenRouterNoFreeModel(RuntimeError):
+    """OpenRouter free router has no usable free route."""
+
+
+async def openrouter_free_models(api_key: str = "", limit: int = 3) -> list[str]:
+    """Discover only catalogued zero-price models whose IDs are explicitly free."""
+    now = time.monotonic()
+    cached = _openrouter_free_models_cache
+    if cached["models"] and now - cached["checked_at"] < 300:
+        return cached["models"][:limit]
+    try:
+        headers = {"Authorization": f"Bearer {api_key.strip()}"} if api_key.strip() else {}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+            response = await client.get(OPENROUTER_MODELS_ENDPOINT, headers=headers)
+            response.raise_for_status()
+            payload = response.json()
+        rows = payload.get("data", []) if isinstance(payload, dict) else []
+        candidates = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            model_id = row.get("id")
+            pricing = row.get("pricing") or {}
+            if not isinstance(model_id, str) or not model_id.endswith(":free"):
+                continue
+            try:
+                free_price = float(pricing.get("prompt")) == 0 and float(pricing.get("completion")) == 0
+            except (TypeError, ValueError):
+                continue
+            if free_price and model_id not in candidates:
+                candidates.append(model_id)
+        candidates.sort()
+        _openrouter_free_models_cache.update({"checked_at": now, "models": candidates})
+        return candidates[:limit]
+    except (httpx.RequestError, httpx.HTTPStatusError, ValueError, TypeError):
+        return []
 
 
 def _extract_text(payload: dict[str, Any]) -> str:
@@ -165,6 +204,15 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
             reserved = False
         raise ValueError("provider returned a non-object response")
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    provider_error = payload.get("error")
+    if provider == "OpenRouter" and isinstance(provider_error, dict):
+        error_message = str(provider_error.get("message") or "").lower()
+        if "no available free model" in error_message or "no free model" in error_message:
+            if _quota_manager and reserved:
+                _quota_manager.record(provider.lower(), model, "error",
+                    error="no_free_model_available", max_tokens=reserved_tokens)
+                reserved = False
+            raise OpenRouterNoFreeModel("OpenRouter has no available free model")
     try:
         report = _extract_text(payload)
     except Exception as exc:
@@ -219,6 +267,50 @@ async def _safe_review(provider: str, endpoint: str, api_key: str, model: str,
         return {"status": "error", "provider": provider, "error": "provider_request_failed"}
 
 
+async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict], context: Any) -> dict:
+    """Try OpenRouter free router, then up to three catalogued free models."""
+    try:
+        return await _review("OpenRouter", OPENROUTER_ENDPOINT, api_key, model, signals, context)
+    except OpenRouterNoFreeModel:
+        alternatives = await openrouter_free_models(api_key, limit=3)
+        attempted = []
+        for candidate in alternatives:
+            if candidate == model or candidate in attempted:
+                continue
+            attempted.append(candidate)
+            try:
+                result = await _review("OpenRouter", OPENROUTER_ENDPOINT, api_key, candidate, signals, context)
+                result["fallback_used"] = True
+                result["fallback_models_attempted"] = attempted
+                return result
+            except (OpenRouterNoFreeModel, RuntimeError, ValueError):
+                continue
+            except AIQuotaExceeded:
+                return {"status": "budget_exhausted", "provider": "OpenRouter",
+                        "error": "configured_daily_budget_or_provider_cooldown",
+                        "fallback_models_attempted": attempted}
+            except httpx.HTTPStatusError as exc:
+                return {"status": "error", "provider": "OpenRouter",
+                        "error": f"HTTP {exc.response.status_code}",
+                        "fallback_models_attempted": attempted}
+            except httpx.RequestError:
+                return {"status": "error", "provider": "OpenRouter",
+                        "error": "network_or_timeout", "fallback_models_attempted": attempted}
+        return {"status": "error", "provider": "OpenRouter",
+                "error": "no_usable_free_model_available", "fallback_models_attempted": attempted}
+    except AIQuotaExceeded:
+        return {"status": "budget_exhausted", "provider": "OpenRouter",
+                "error": "configured_daily_budget_or_provider_cooldown"}
+    except httpx.HTTPStatusError as exc:
+        return {"status": "error", "provider": "OpenRouter", "error": f"HTTP {exc.response.status_code}"}
+    except (httpx.TimeoutException, httpx.RequestError):
+        return {"status": "error", "provider": "OpenRouter", "error": "network_or_timeout"}
+    except (ValueError, KeyError, TypeError, RuntimeError):
+        return {"status": "error", "provider": "OpenRouter", "error": "invalid_provider_response"}
+    except Exception:
+        return {"status": "error", "provider": "OpenRouter", "error": "provider_request_failed"}
+
+
 async def run_independent_reviews(signals: list[dict], context: Any,
                                   groq_api_key: str = "", groq_model: str = "llama-3.3-70b-versatile",
                                   openrouter_api_key: str = "", openrouter_model: str = "openrouter/free") -> dict:
@@ -243,8 +335,8 @@ async def run_independent_reviews(signals: list[dict], context: Any,
                                      "error": "paid_models_are_disabled"}
         else:
             labels.append("openrouter")
-            jobs.append(_safe_review("OpenRouter", OPENROUTER_ENDPOINT, openrouter_api_key.strip(),
-                                     openrouter_model, signals, context))
+            jobs.append(_safe_openrouter_review(openrouter_api_key.strip(), openrouter_model,
+                                                signals, context))
     completed = await asyncio.gather(*jobs, return_exceptions=True) if jobs else []
     for label, item in zip(labels, completed):
         if isinstance(item, BaseException):
