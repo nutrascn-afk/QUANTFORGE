@@ -134,7 +134,7 @@ class Store:
         """Aggregate persisted external-AI request/token usage for one UTC day."""
         with self.connect() as db:
             rows=db.execute(
-                "SELECT ts,payload FROM events WHERE kind='ai_quota_usage' AND ts>=?",
+                "SELECT ts,payload FROM events WHERE kind='ai_quota_usage' AND ts>=? ORDER BY ts ASC",
                 (day+"T00:00:00+00:00",)
             ).fetchall()
         requests=0
