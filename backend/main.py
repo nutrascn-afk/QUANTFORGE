@@ -1710,3 +1710,52 @@ def close(symbol:str,price:float):
   try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
   except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
  return result
+
+@app.post("/api/close-current/{symbol:path}")
+def close_current(symbol:str):
+    """Manually close a paper position at a fresh quote, or its last saved mark."""
+    with broker_lock:
+        if symbol not in broker.positions:
+            raise HTTPException(404,"No open paper position for this symbol.")
+        last_mark=broker.marks.get(symbol)
+
+    price=None
+    price_source="last_known_mark"
+    warning=None
+    try:
+        frame=market_data.candles(symbol,market_for_symbol(symbol),"1m",100)
+        if frame is not None and len(frame)>=30:
+            as_of=completed_bar_as_of(frame)
+            freshness=market_data_freshness(as_of,"1m")
+            if not freshness["stale"]:
+                completed=frame.iloc[:-1] if len(frame)>1 else frame
+                candidate=float(completed.close.iloc[-1])
+                if math.isfinite(candidate) and candidate>0:
+                    price=candidate
+                    price_source="fresh_1m_close"
+    except Exception:
+        # A manual paper close remains possible if the provider is unavailable,
+        # but the UI must disclose that it used the last stored mark.
+        pass
+
+    if price is None:
+        try:
+            last_mark=float(last_mark)
+        except (TypeError,ValueError,OverflowError):
+            last_mark=None
+        if last_mark is None or not math.isfinite(last_mark) or last_mark<=0:
+            raise HTTPException(503,"No fresh quote or valid saved mark is available; position left unchanged.")
+        price=last_mark
+        warning="Fresh market data unavailable; closed at the last saved paper mark."
+
+    with broker_lock:
+        result=broker.close(symbol,price,"manual")
+    if result.get("closed"):
+        store.log("trade",result)
+        persist_broker_state()
+        try:
+            notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
+        except Exception as exc:
+            store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
+        return {**result,"price_source":price_source,"warning":warning}
+    return result
