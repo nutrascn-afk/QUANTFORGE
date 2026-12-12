@@ -33,6 +33,8 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .position_intelligence import assess_position
+from .portfolio_budget import dynamic_risk_budget
+from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
 from .execution_sim import simulate_execution
 from .advanced_research import replay_execution
@@ -799,6 +801,38 @@ def portfolio_valuation():
     return valuation
 
 
+@app.get("/api/portfolio/capital")
+def portfolio_capital():
+    """Read-only capital allocation, stop-risk and gross-exposure headroom."""
+    with broker_lock:
+        positions = list(broker.positions.values())
+        marks = dict(broker.marks)
+        valuation = broker.valuation()
+    market_map = {position.symbol: market_for_symbol(position.symbol) for position in positions}
+    with research_lock:
+        latest_budgets = [
+            {"symbol": item.get("symbol"), **(item.get("portfolio_budget") or {})}
+            for item in latest_research.values()
+            if item.get("portfolio_budget")
+        ]
+    report = build_portfolio_capital_report(
+        positions=positions,
+        marks=marks,
+        equity=valuation.get("equity"),
+        cash=valuation.get("cash"),
+        initial_balance=valuation.get("initial_balance"),
+        max_exposure=settings.max_exposure,
+        market_by_symbol=market_map,
+    )
+    report["risk_budgets"] = latest_budgets[-60:]
+    report["mode"] = "paper-only"
+    report["policy"] = (
+        "Dynamic risk budgets only scale down new paper entries. "
+        "Existing positions, balances and hard broker limits are not modified."
+    )
+    return report
+
+
 @app.get("/api/portfolio/history")
 def portfolio_history(limit:int=500):
     return {"samples":store.portfolio_history(max(1,min(limit,2000))),
@@ -1098,6 +1132,34 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
        open_positions=open_positions_snapshot,trade_history=trade_history_snapshot,timeframe=timeframe,
        fee_rate=settings.fee_rate,spread_bps=settings.spread_bps,slippage_bps=settings.slippage_bps,
        order_book=order_book,macro_context=dict(macro_context_cache))
+   # Build a fresh cross-market risk universe. Stale cached candles are excluded;
+   # insufficient history blocks only new entries, never changes existing positions.
+   with research_lock:
+    budget_frames=dict(latest_research_frames)
+    budget_metadata=dict(latest_research)
+   budget_frames.update(frames)
+   fresh_budget_frames={}
+   for budget_symbol,budget_frame in budget_frames.items():
+    try:
+     budget_as_of=completed_bar_as_of(budget_frame)
+     budget_freshness=market_data_freshness(budget_as_of,timeframe)
+     if not budget_freshness["stale"]:
+      fresh_budget_frames[budget_symbol]=budget_frame
+    except (TypeError,ValueError,KeyError):
+     continue
+   portfolio_budget=dynamic_risk_budget(fresh_budget_frames,symbol,open_positions_snapshot)
+   try:
+    base_risk_multiplier=float(analysis.get("risk_multiplier",1.0))
+   except (TypeError,ValueError,OverflowError):
+    base_risk_multiplier=0.0
+   if not math.isfinite(base_risk_multiplier) or base_risk_multiplier<=0:
+    base_risk_multiplier=0.0
+   base_risk_multiplier=min(1.0,base_risk_multiplier)
+   budget_multiplier=(portfolio_budget.get("risk_scale",0.0)
+                      if portfolio_budget.get("status")=="complete" else 0.0)
+   analysis["base_risk_multiplier"]=round(base_risk_multiplier,4)
+   analysis["portfolio_budget"]=portfolio_budget
+   analysis["risk_multiplier"]=round(base_risk_multiplier*budget_multiplier,4)
    with research_lock:
     predictive=analysis.get("specialists",{}).get("predictive_model",{})
     completed_history=[
@@ -1126,7 +1188,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
         "data_as_of":data_as_of.isoformat(),
         "data_age_seconds":freshness["age_seconds"],
         "selected_signal":analysis.get("selected_signal"),
-        "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
+        "risk_multiplier":analysis.get("risk_multiplier"),"portfolio_budget":analysis.get("portfolio_budget"),"specialists":analysis.get("specialists",{}),
         "agent_errors":analysis.get("agent_errors",{}),
         "gate":analysis.get("specialist_gate",{})}
     latest_research_frames[symbol]=frame
