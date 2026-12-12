@@ -17,8 +17,8 @@ def _parse_report(report: Any) -> tuple[str | None, str | None]:
         return None, "empty_report"
     raw = report.strip()
     if raw.startswith("```"):
-        raw = re.sub(r"^\`\`\`(?:json)?\\s*", "", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"\\s*\`\`\`$", "", raw)
+        raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
+        raw = re.sub(r"\s*```$", "", raw)
     try:
         payload = json.loads(raw)
     except (TypeError, ValueError):
