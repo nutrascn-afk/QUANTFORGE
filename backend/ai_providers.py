@@ -287,6 +287,9 @@ async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict],
     """Try OpenRouter free router, then up to three catalogued free models."""
     try:
         return await _review("OpenRouter", OPENROUTER_ENDPOINT, api_key, model, signals, context)
+    except AIQuotaExceeded:
+        return {"status": "budget_exhausted", "provider": "OpenRouter",
+                "error": "configured_daily_budget_or_provider_cooldown"}
     except (OpenRouterNoFreeModel, RuntimeError):
         # The free router can return HTTP 200 with an empty choices array when
         # it cannot route to a free model. Treat that as a routing failure and
@@ -302,12 +305,12 @@ async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict],
                 result["fallback_used"] = True
                 result["fallback_models_attempted"] = attempted
                 return result
-            except (OpenRouterNoFreeModel, RuntimeError, ValueError):
-                continue
             except AIQuotaExceeded:
                 return {"status": "budget_exhausted", "provider": "OpenRouter",
                         "error": "configured_daily_budget_or_provider_cooldown",
                         "fallback_models_attempted": attempted}
+            except (OpenRouterNoFreeModel, RuntimeError, ValueError):
+                continue
             except httpx.HTTPStatusError as exc:
                 return {"status": "error", "provider": "OpenRouter",
                         "error": f"HTTP {exc.response.status_code}",
