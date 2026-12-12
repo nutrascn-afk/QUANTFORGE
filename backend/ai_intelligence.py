@@ -9,6 +9,8 @@ import json
 import math
 from typing import Any
 
+from .ai_committee import parse_committee_report
+
 
 def _number(value: Any, default: float = 0.0) -> float:
     try:
@@ -435,26 +437,22 @@ def evaluate_forecast_history(events: list[dict]) -> dict:
 
 
 def aggregate_committee_reviews(reviews: list[dict]) -> dict:
-    """Aggregate explicit reviewer verdicts conservatively; disagreement never means approval."""
-    import re
+    """Aggregate only schema-valid JSON verdicts; free-form model text is never a vote."""
     votes = []
+    failures = []
     for review in reviews or []:
-        if review.get("status") != "complete":
+        if not isinstance(review, dict):
+            failures.append({"reviewer": "unknown", "reason": "invalid_review_record"})
             continue
-        report = str(review.get("report", ""))
-        verdict = None
-        try:
-            parsed = json.loads(report)
-            if isinstance(parsed, dict):
-                candidate = str(parsed.get("verdict", "")).strip().lower()
-                if candidate in {"review_only", "reject_for_review", "insufficient_data"}:
-                    verdict = candidate
-        except (TypeError, ValueError):
-            pass
-        if verdict is None:
-            match = re.search(r"\b(reject_for_review|insufficient_data|review_only)\b", report.lower())
-            verdict = match.group(1) if match else "insufficient_data"
-        votes.append({"role": review.get("role", "unknown"), "verdict": verdict})
+        role = str(review.get("role") or "unknown")
+        if review.get("status") != "complete":
+            failures.append({"reviewer": role, "reason": str(review.get("error") or "review_failed")[:120]})
+            continue
+        verdict, error = parse_committee_report(review.get("report"))
+        if error:
+            failures.append({"reviewer": role, "reason": error})
+            continue
+        votes.append({"role": role, "verdict": verdict})
     values = {item["verdict"] for item in votes}
     conflicts = len(values) > 1
     if "reject_for_review" in values:
@@ -466,11 +464,17 @@ def aggregate_committee_reviews(reviews: list[dict]) -> dict:
     elif values == {"review_only"}:
         consensus = "review_only"
     else:
-        consensus = "human_review_required"
+        consensus = "insufficient_data"
     return {
-        "consensus": consensus, "member_verdicts": votes,
-        "contradictions": ([{"type":"committee_verdict_disagreement","severity":"high" if "reject_for_review" in values else "medium",
-                             "votes":votes,"note":"Los revisores discrepan; no se interpreta como aprobación."}] if conflicts else []),
-        "completed_reviews": len(votes), "committee_size": len(reviews or []),
+        "consensus": consensus,
+        "member_verdicts": votes,
+        "contradictions": ([{"type": "committee_verdict_disagreement",
+            "severity": "high" if "reject_for_review" in values else "medium",
+            "votes": votes,
+            "note": "Los revisores discrepan; no se interpreta como aprobación."}] if conflicts else []),
+        "completed_reviews": len(votes),
+        "received_reviews": sum(1 for item in (reviews or []) if isinstance(item, dict) and item.get("status") == "complete"),
+        "committee_size": len(reviews or []),
+        "invalid_or_failed_reviews": failures,
         "advisory_only": True,
     }
