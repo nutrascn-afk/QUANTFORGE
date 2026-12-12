@@ -122,7 +122,9 @@ def shadow_champion_decision(current, candidate, minimum_trades=120):
     justified by a measurable deterioration on all required markets.
     """
     if not isinstance(candidate, dict):
-        return {"action": "retain_shadow", "reason": "Validation payload unavailable; keep the prior shadow benchmark."}
+        return {"action": "retain_shadow" if current else "reject", "reason": "Validation payload unavailable."}
+    if not current and candidate.get("status") != "eligible_for_human_review":
+        return {"action": "reject", "reason": "Candidate did not pass walk-forward eligibility."}
     metrics = candidate.get("walk_forward") or {}
     markets_tested = int(metrics.get("markets_tested", 0) or 0)
     markets_required = int(metrics.get("markets_required", 6) or 6)
@@ -130,7 +132,7 @@ def shadow_champion_decision(current, candidate, minimum_trades=120):
     score = _number(metrics.get("average_return_pct"))
     drawdown = _number(metrics.get("average_max_drawdown"))
     if markets_tested < markets_required or trades < minimum_trades or score is None or drawdown is None:
-        return {"action": "retain_shadow", "reason": "Validation inconclusive: insufficient fresh six-market out-of-sample coverage; no rollback on missing data."}
+        return {"action": "retain_shadow" if current else "reject", "reason": "Validation inconclusive: insufficient fresh six-market out-of-sample coverage; no rollback on missing data."}
     if current:
         old = current.get("validation") or {}
         old_score = _number(old.get("average_return_pct"))
