@@ -43,3 +43,7 @@ def test_agent_record_is_bounded_and_keeps_run_metadata():
     assert len(record["input"]["payload"]) == 320
     assert len(record["output"]["items"]) == 5
     assert record["duration_ms"] == 13
+
+
+def test_unknown_agent_status_is_not_reported_as_healthy():
+    assert agent_health_status("unexpected_provider_state") == "degraded"
