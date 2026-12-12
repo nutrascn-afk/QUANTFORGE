@@ -635,6 +635,7 @@ def research_summary():
         "latest_symbols":research_items,
         "portfolio_allocation":allocation,
         "trade_review":store.daily_review_summary(limit=200),
+        "predictive_evaluation":evaluate_forecast_history(store.recent(5000)),
         "monte_carlo":monte_carlo_trade_paths(trades,simulations=1000,initial_balance=settings.initial_balance),
         "portfolio_stress":stress,"portfolio_risk":risk,
         "open_positions":len(positions),
