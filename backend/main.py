@@ -522,12 +522,39 @@ async def run_automatic_ai_review(cycle):
         return {"status":"skipped","reason":"review_interval_not_reached"}
     if not settings.gemini_api_keys and not settings.groq_api_key.strip() and not settings.openrouter_api_key.strip():
         return {"status":"skipped","reason":"no_external_ai_provider_configured"}
+    candidate_evidence=[]
+    evidence_fields=("market_regime","anomaly_detection","correlation_analysis",
+        "news_analysis","sentiment_analysis","volatility_forecast","multi_timeframe",
+        "historical_scenarios","predictive_model","execution_quality",
+        "black_swan","risk_throttle","portfolio_allocation")
+    with research_lock:
+        research_snapshot=dict(latest_research)
+    for signal in signals:
+        symbol=str(signal.get("symbol") or "")
+        item=research_snapshot.get(symbol) or {}
+        # Bind evidence to the exact completed bar used for the approved candidate.
+        if not item or item.get("data_as_of")!=signal.get("data_as_of"):
+            continue
+        specialists=item.get("specialists") or {}
+        candidate_evidence.append({
+            "symbol":symbol,"market":item.get("market"),
+            "timeframe":item.get("timeframe"),"data_as_of":item.get("data_as_of"),
+            "data_provider":item.get("data_provider"),
+            "data_age_seconds":item.get("data_age_seconds"),
+            "portfolio_budget":item.get("portfolio_budget"),
+            "specialist_gate":item.get("gate"),
+            "agent_errors":item.get("agent_errors"),
+            "specialists":{key:specialists.get(key) for key in evidence_fields
+                           if key in specialists},
+        })
     context={
         "trigger":"automatic_six_market_scan",
         "scan_timeframe":cycle.get("timeframe"),
         "markets":cycle.get("markets"),
         "candidate_count":len(signals),
-        "policy":"Advisory only. Never authorizes an order or changes risk controls.",
+        "candidate_evidence":candidate_evidence,
+        "evidence_coverage":len(candidate_evidence)/max(1,len(signals)),
+        "policy":"Advisory only. Never authorizes an order or changes risk controls. Candidate evidence is tied to the exact completed bar and contains only recorded specialist outputs.",
     }
     result={"trigger":"automatic_six_market_scan","signals_count":len(signals),
             "gemini":{"status":"not_configured"},"providers":{}}
