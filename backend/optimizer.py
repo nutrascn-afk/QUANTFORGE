@@ -72,8 +72,10 @@ async def propose_experiments(summary, model, api_keys=()):
             continue
     return clean
 
-def _metrics(frame, params, initial_balance, fee_rate, spread_bps, slippage_bps, risk_fraction):
-    result=run_backtest(frame,initial_balance,fee_rate,spread_bps,slippage_bps,risk_fraction,**params)
+def _metrics(frame, params, initial_balance, fee_rate, spread_bps, slippage_bps,
+            risk_fraction, evaluation_start=0):
+    result=run_backtest(frame,initial_balance,fee_rate,spread_bps,slippage_bps,
+        risk_fraction,evaluation_start=evaluation_start,**params)
     trades=result.get("trade_log",[])
     profits=sum(max(0,float(t["pnl"])) for t in trades)
     losses=abs(sum(min(0,float(t["pnl"])) for t in trades))
@@ -81,39 +83,116 @@ def _metrics(frame, params, initial_balance, fee_rate, spread_bps, slippage_bps,
     result["expectancy"]=round(sum(float(t["pnl"]) for t in trades)/len(trades),2) if trades else 0
     return result
 
+
+def _walk_forward_symbol(data, params, initial_balance, fee_rate, spread_bps,
+                         slippage_bps, risk_fraction, folds=3):
+    """Expanding-window optimization; each OOS fold has prior candles only for indicator warm-up."""
+    data=validate_ohlcv(data)
+    if len(data)<600:
+        raise ValueError("At least 600 valid candles are required for walk-forward optimization.")
+    count=max(2,min(int(folds),5))
+    warmup=max(DEFAULT_PARAMS["slow_period"],params["slow_period"])+10
+    initial_train=max(300,int(len(data)*0.4))
+    test_size=(len(data)-initial_train)//count
+    if test_size<80:
+        raise ValueError("Insufficient independent out-of-sample bars for walk-forward folds.")
+    candidates=[DEFAULT_PARAMS,params]
+    folds_result=[]
+    all_candidate_trades=[]
+    for fold in range(count):
+        test_start=initial_train+fold*test_size
+        test_end=(len(data) if fold==count-1 else test_start+test_size)
+        train=data.iloc[:test_start]
+        context_start=max(0,test_start-warmup)
+        test_context=data.iloc[context_start:test_end]
+        eval_start=test_start-context_start
+        if len(train)<=warmup+80 or len(test_context)-eval_start<60:
+            raise ValueError("Walk-forward fold is too short after indicator warm-up.")
+        training=[]
+        for candidate_params in candidates:
+            metrics=_metrics(train,candidate_params,initial_balance,fee_rate,
+                spread_bps,slippage_bps,risk_fraction,evaluation_start=warmup)
+            score=(metrics["return_pct"]-100*metrics["max_drawdown"]
+                   + min(metrics["expectancy"],0)*0.001)
+            training.append((score,candidate_params,metrics))
+        _,selected_params,train_metrics=max(training,key=lambda item:item[0])
+        baseline=_metrics(test_context,DEFAULT_PARAMS,initial_balance,fee_rate,
+            spread_bps,slippage_bps,risk_fraction,evaluation_start=eval_start)
+        candidate=_metrics(test_context,selected_params,initial_balance,fee_rate,
+            spread_bps,slippage_bps,risk_fraction,evaluation_start=eval_start)
+        all_candidate_trades.extend(candidate.get("trade_log",[]))
+        folds_result.append({
+            "fold":fold+1,"train_bars":len(train),"test_bars":test_end-test_start,
+            "selected_parameters":selected_params,
+            "training_return_pct":train_metrics["return_pct"],
+            "baseline":{"return_pct":baseline["return_pct"],"max_drawdown":baseline["max_drawdown"],
+                        "trades":baseline["trades"],"expectancy":baseline["expectancy"]},
+            "candidate":{"return_pct":candidate["return_pct"],"max_drawdown":candidate["max_drawdown"],
+                         "trades":candidate["trades"],"expectancy":candidate["expectancy"]},
+        })
+    candidate_returns=[item["candidate"]["return_pct"] for item in folds_result]
+    baseline_returns=[item["baseline"]["return_pct"] for item in folds_result]
+    candidate_drawdowns=[item["candidate"]["max_drawdown"] for item in folds_result]
+    baseline_drawdowns=[item["baseline"]["max_drawdown"] for item in folds_result]
+    total_trades=sum(item["candidate"]["trades"] for item in folds_result)
+    return {
+        "status":"complete","folds":folds_result,"oos_trades":total_trades,
+        "average_return_pct":round(sum(candidate_returns)/len(candidate_returns),3),
+        "baseline_average_return_pct":round(sum(baseline_returns)/len(baseline_returns),3),
+        "average_max_drawdown":round(sum(candidate_drawdowns)/len(candidate_drawdowns),4),
+        "baseline_average_max_drawdown":round(sum(baseline_drawdowns)/len(baseline_drawdowns),4),
+        "positive_folds":sum(value>0 for value in candidate_returns),
+        "baseline_positive_folds":sum(value>0 for value in baseline_returns),
+        "expectancy":round(sum(float(t["pnl"]) for t in all_candidate_trades)/len(all_candidate_trades),2) if all_candidate_trades else 0,
+        "method":"Expanding-window walk-forward: train-only candidate selection, untouched sequential test folds, prior-only indicator warm-up, estimated fees/spread/slippage.",
+    }
+
+
 def evaluate_experiments(market_data, symbols, market, timeframe, initial_balance,
                          fee_rate, spread_bps, slippage_bps, risk_fraction, experiments):
     output=[]
+    selected_symbols=list(symbols[:5])
     for experiment in experiments:
         symbol_results=[]
-        for symbol in symbols[:5]:
+        for symbol in selected_symbols:
             try:
-                frame=market_data.candles(symbol,market,timeframe,1000)
-                data=validate_ohlcv(frame)
-                split=int(len(data)*0.7)
-                if split<120 or len(data)-split<60:
-                    raise ValueError("Not enough candles for a chronological 70/30 split.")
-                baseline=_metrics(data.iloc[split:].copy(),DEFAULT_PARAMS,initial_balance,fee_rate,spread_bps,slippage_bps,risk_fraction)
-                candidate=_metrics(data.iloc[split:].copy(),experiment["params"],initial_balance,fee_rate,spread_bps,slippage_bps,risk_fraction)
-                symbol_results.append({"symbol":symbol,"baseline":baseline,"candidate":candidate})
+                frame=market_data.candles(symbol,market,timeframe,1500)
+                wf=_walk_forward_symbol(frame,experiment["params"],initial_balance,
+                    fee_rate,spread_bps,slippage_bps,risk_fraction,folds=3)
+                symbol_results.append({"symbol":symbol,"walk_forward":wf})
             except Exception as exc:
-                symbol_results.append({"symbol":symbol,"error":str(exc)})
-        valid=[x for x in symbol_results if "error" not in x]
-        coverage_complete=bool(symbols[:5]) and len(valid)==len(symbols[:5])
-        enough=coverage_complete and all(x["candidate"]["trades"]>=8 for x in valid)
-        improved=coverage_complete and all(
-            x["candidate"]["return_pct"]>x["baseline"]["return_pct"] and
-            x["candidate"]["max_drawdown"]<=x["baseline"]["max_drawdown"]+0.01 and
-            x["candidate"]["expectancy"]>0 for x in valid)
-        robust=coverage_complete and all(x["candidate"]["trades"]>=30 for x in valid)
+                symbol_results.append({"symbol":symbol,"error":str(exc)[:240]})
+        valid=[item for item in symbol_results if "walk_forward" in item]
+        coverage_complete=bool(selected_symbols) and len(valid)==len(selected_symbols)
+        total_oos_trades=sum(item["walk_forward"]["oos_trades"] for item in valid)
+        avg_return=(sum(item["walk_forward"]["average_return_pct"] for item in valid)/len(valid)) if valid else 0
+        baseline_return=(sum(item["walk_forward"]["baseline_average_return_pct"] for item in valid)/len(valid)) if valid else 0
+        avg_drawdown=(sum(item["walk_forward"]["average_max_drawdown"] for item in valid)/len(valid)) if valid else 1
+        baseline_drawdown=(sum(item["walk_forward"]["baseline_average_max_drawdown"] for item in valid)/len(valid)) if valid else 1
+        avg_expectancy=(sum(item["walk_forward"]["expectancy"] for item in valid)/len(valid)) if valid else 0
+        enough=coverage_complete and total_oos_trades>=20
+        improved=coverage_complete and avg_return>baseline_return and avg_drawdown<=baseline_drawdown+0.02 and avg_expectancy>0
         status="candidate_only"
-        if enough and improved and robust:
+        if enough and improved:
             status="eligible_for_human_review"
         elif not enough:
             status="insufficient_out_of_sample_trades"
         elif not improved:
-            status="did_not_beat_baseline"
-        output.append({**experiment,"status":status,"validation":"Chronological out-of-sample 30%; estimated fees, spread and slippage included.",
-            "symbols":symbol_results,"note":"No parameter is activated automatically. Eligibility is not proof of future profitability."})
+            status="did_not_beat_walk_forward_baseline"
+        output.append({
+            **experiment,"status":status,
+            "walk_forward":{
+                "symbols_tested":len(valid),"symbols_requested":len(selected_symbols),
+                "oos_trades":total_oos_trades,"average_return_pct":round(avg_return,3),
+                "baseline_average_return_pct":round(baseline_return,3),
+                "average_max_drawdown":round(avg_drawdown,4),
+                "baseline_average_max_drawdown":round(baseline_drawdown,4),
+                "average_expectancy":round(avg_expectancy,2),
+                "all_symbols_validated":coverage_complete,
+            },
+            "symbols":symbol_results,
+            "note":"Walk-forward eligibility is research-only. No configuration is automatically activated; small samples and historical results do not prove future profitability.",
+        })
     return {"experiments":output,"baseline_params":DEFAULT_PARAMS,
-        "policy":"Paper-only research. No strategy deployment, risk-limit changes, or live orders."}
+        "validation":"Expanding-window walk-forward with independent out-of-sample folds on each requested symbol.",
+        "policy":"Paper-only research. No production strategy changes, risk-limit changes, or live orders."}
