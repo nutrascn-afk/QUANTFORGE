@@ -138,7 +138,12 @@ def test_http_200_without_choices_is_not_counted_as_success(monkeypatch):
         async def post(self, *args, **kwargs):
             return Response()
 
+    async def key_status(_key):
+        return {"status": "available", "is_free_tier": True,
+                "free_model_daily_requests": {"limit": 50, "remaining": 40}}
+
     manager = TrackingQuotaManager()
+    monkeypatch.setattr(providers, "openrouter_key_status", key_status)
     monkeypatch.setattr(providers, "_quota_manager", manager)
     monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
 
