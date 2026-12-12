@@ -114,3 +114,44 @@ def test_ai_review_request_accepts_structured_market_evidence():
     )
 
     assert request.context == evidence
+
+def test_manual_ai_context_uses_only_fresh_server_owned_evidence(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import backend.main as main
+
+    now = datetime.now(timezone.utc)
+    fresh_as_of = "2026-12-12T22:00:00+00:00"
+    monkeypatch.setattr(main, "latest_research", {
+        "BTC/USD": {
+            "symbol": "BTC/USD", "market": "crypto", "timeframe": "1h",
+            "ts": now.isoformat(), "data_as_of": fresh_as_of,
+            "data_provider": "verified-provider", "data_age_seconds": 10,
+            "specialists": {"predictive_model": {"status": "complete", "probability_up": 0.63}},
+            "portfolio_budget": {"status": "complete"}, "gate": {"allowed": True},
+            "agent_errors": {},
+        },
+        "ETH/USD": {
+            "symbol": "ETH/USD", "market": "crypto", "timeframe": "1h",
+            "ts": (now - timedelta(hours=4)).isoformat(), "data_as_of": fresh_as_of,
+            "data_provider": "stale-provider", "data_age_seconds": 10,
+            "specialists": {"predictive_model": {"status": "complete", "probability_up": 0.99}},
+            "portfolio_budget": {"status": "complete"}, "gate": {"allowed": True},
+            "agent_errors": {},
+        },
+    })
+    signals = [
+        {"symbol": "BTC/USD", "data_as_of": fresh_as_of},
+        {"symbol": "ETH/USD", "data_as_of": fresh_as_of},
+    ]
+    supplied = {"candidate_evidence": [{
+        "symbol": "BTC/USD", "data_as_of": fresh_as_of,
+        "specialists": {"predictive_model": {"status": "complete", "probability_up": 0.01}},
+    }]}
+
+    result = main._verified_ai_context(signals, supplied)
+
+    assert result["evidence_source"] == "server_verified_latest_research"
+    assert result["evidence_coverage"] == 0.5
+    assert len(result["candidate_evidence"]) == 1
+    assert result["candidate_evidence"][0]["specialists"]["predictive_model"]["probability_up"] == 0.63
+    assert result["candidate_evidence"][0]["data_provider"] == "verified-provider"
