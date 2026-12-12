@@ -99,6 +99,7 @@ class AIQuotaManager:
             result[provider] = {
                 "requests_today": usage["requests"],
                 "tokens_today": usage["tokens"],
+                "provider_reported_limits": usage.get("provider_reported_limits") or {},
                 "configured_daily_request_cap": request_cap or None,
                 "configured_daily_token_cap": token_cap or None,
                 "request_budget_remaining": max(0, request_cap - usage["requests"]) if request_cap else None,
