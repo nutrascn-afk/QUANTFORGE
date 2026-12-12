@@ -6,6 +6,7 @@ do not invent a provider quota when the account/model tier is unknown.
 from __future__ import annotations
 
 import os
+import re
 import threading
 from datetime import datetime, timezone, timedelta
 from typing import Any
@@ -13,6 +14,21 @@ from typing import Any
 
 class AIQuotaExceeded(RuntimeError):
     pass
+
+
+def _duration_seconds(value: Any) -> float | None:
+    if value is None:
+        return None
+    raw = str(value).strip().lower()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    parts = re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", raw)
+    if not parts:
+        return None
+    scale = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+    return sum(float(amount) * scale[unit] for amount, unit in parts)
 
 
 class AIQuotaManager:
@@ -47,6 +63,35 @@ class AIQuotaManager:
             if cooldown and cooldown > now and not bypass_cooldown:
                 raise AIQuotaExceeded(f"{provider} temporarily paused after provider rate-limit response.")
             usage = self._usage(provider)
+            reported = usage.get("provider_reported_limits") or {}
+            reported_at = usage.get("provider_reported_at")
+            reported_age = None
+            if reported_at:
+                try:
+                    reported_time = datetime.fromisoformat(str(reported_at).replace("Z", "+00:00"))
+                    if reported_time.tzinfo is None:
+                        reported_time = reported_time.replace(tzinfo=timezone.utc)
+                    reported_age = max(0.0, (now - reported_time).total_seconds())
+                except (TypeError, ValueError):
+                    reported_age = None
+            reported_requests = reported.get("requests_remaining")
+            reported_tokens = reported.get("tokens_remaining")
+            try:
+                requests_left = int(reported_requests) if reported_requests is not None else None
+            except (TypeError, ValueError):
+                requests_left = None
+            try:
+                tokens_left = int(reported_tokens) if reported_tokens is not None else None
+            except (TypeError, ValueError):
+                tokens_left = None
+            if reported_age is not None and requests_left is not None and requests_left <= 0:
+                reset = _duration_seconds(reported.get("requests_reset")) or 60.0
+                if reported_age < reset:
+                    raise AIQuotaExceeded(f"{provider} provider-reported request window is exhausted; reset in about {max(1, int(reset-reported_age))}s.")
+            if reported_age is not None and tokens_left is not None and tokens_left < max(0, int(max_tokens)):
+                reset = _duration_seconds(reported.get("tokens_reset")) or 10.0
+                if reported_age < reset:
+                    raise AIQuotaExceeded(f"{provider} provider-reported token window has insufficient headroom; reset in about {max(1, int(reset-reported_age))}s.")
             key = (provider, now.date().isoformat())
             pending = self._reserved.get(key, 0)
             request_cap = self._cap(provider, "REQUESTS")
@@ -104,6 +149,7 @@ class AIQuotaManager:
                 "requests_today": usage["requests"],
                 "tokens_today": usage["tokens"],
                 "provider_reported_limits": usage.get("provider_reported_limits") or {},
+                "provider_reported_at": usage.get("provider_reported_at"),
                 "configured_daily_request_cap": request_cap or None,
                 "configured_daily_token_cap": token_cap or None,
                 "request_budget_remaining": max(0, request_cap - usage["requests"]) if request_cap else None,
