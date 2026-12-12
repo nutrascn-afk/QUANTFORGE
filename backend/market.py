@@ -23,7 +23,6 @@ def _yahoo_interval(timeframe):
 
 class MarketData:
     """Read-only market data with bounded caching and provider telemetry."""
-
     CACHE_TTL_SECONDS = {"1m": 20, "5m": 60, "15m": 180, "30m": 300,
                          "1h": 600, "4h": 1800, "1d": 3600}
     CACHE_MAX_ENTRIES = 256
@@ -57,7 +56,7 @@ class MarketData:
                 "cache_ttl_seconds": dict(self.CACHE_TTL_SECONDS),
                 "policy": "Fresh cache only; expired candles are never served as current data."}
 
-    def candles(self, symbol, market="crypto", timeframe="1h", limit=300):
+    def _candles_uncached(self, symbol, market="crypto", timeframe="1h", limit=300):
         if not 60 <= limit <= 2000:
             raise ValueError("limit must be between 60 and 2000.")
         key = (str(symbol), str(market), str(timeframe), int(limit))
@@ -91,7 +90,6 @@ class MarketData:
             self._record_failure(exc)
             raise
 
-    def _candles_uncached(self, symbol, market="crypto", timeframe="1h", limit=300):
     def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown"):
         frame = frame.copy()
         frame.index = pd.to_datetime(frame.index, utc=True)
