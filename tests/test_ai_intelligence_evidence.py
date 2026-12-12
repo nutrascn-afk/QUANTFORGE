@@ -99,3 +99,19 @@ def test_free_form_gemini_text_is_not_counted_as_a_committee_vote():
     assert result["received_reviews"] == 2
     assert result["consensus"] == "insufficient_data"
     assert len(result["invalid_or_failed_reviews"]) == 1
+
+def test_ai_review_request_accepts_structured_market_evidence():
+    from backend.main import DecisionSupportRequest
+
+    evidence = {"candidate_evidence": [{
+        "symbol": "BTC/USD",
+        "data_as_of": "2026-12-12T22:00:00+00:00",
+        "specialists": {"predictive_model": {"status": "complete"}},
+    }]}
+    request = DecisionSupportRequest(
+        signals=[{"symbol": "BTC/USD", "side": "long",
+                  "data_as_of": "2026-12-12T22:00:00+00:00"}],
+        context=evidence,
+    )
+
+    assert request.context == evidence
