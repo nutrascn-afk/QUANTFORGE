@@ -26,7 +26,7 @@ from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
 from .telegram import notify, configure_webhook, verify_webhook_secret
-from .agent_telemetry import agent_health_status, build_agent_record
+from .agent_telemetry import build_agent_record
 from .quant_research import (historical_scenario_analysis, monte_carlo_trade_paths,
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
@@ -89,6 +89,8 @@ def record_agent_run(stage, item, market, timeframe, run_ts=None):
     if not agent_id:
         return
     status = stage.get("status", "unknown")
+    if agent_id == "ai_decision_support" and status == "configured_on_demand":
+        return
     output = stage.get("result")
     if output is None:
         output = stage.get("detail", "")
