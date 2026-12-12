@@ -163,6 +163,17 @@ def restore_agent_telemetry():
                     if agent_id in agent_last_runs:
                         restored.add(agent_id)
         elif kind in {"ai_committee_review", "ai_auto_committee_review"}:
+            if kind == "ai_auto_committee_review":
+                gemini = payload.get("gemini") or {}
+                gemini_status = gemini.get("status", "not_configured")
+                if "ai_decision_support" not in restored and gemini_status != "not_configured":
+                    record_external_agent_run(
+                        "ai_decision_support", gemini_status,
+                        "Automatic Gemini multi-market signal review (restored).",
+                        gemini.get("report"), error=gemini.get("error"),
+                        run_ts=event.get("ts"),
+                    )
+                    restored.add("ai_decision_support")
             if kind == "ai_committee_review":
                 reviews = payload.get("reviews") or []
                 completed = sum(1 for item in reviews
