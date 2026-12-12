@@ -191,8 +191,20 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
         def json(self):
             return {"data": [
                 {"id": "vendor/paid-model", "pricing": {"prompt": "0", "completion": "0"}},
-                {"id": "vendor/free-model:free", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "vendor/free-model:free", "pricing": {"prompt": "0", "completion": "0"},
+                 "architecture": {"output_modalities": ["text"]},
+                 "supported_parameters": ["temperature", "max_tokens"]},
                 {"id": "vendor/not-free:free", "pricing": {"prompt": "0.000001", "completion": "0"}},
+                {"id": "scaledown/toolcall:free", "name": "ScaleDown Toolcall",
+                 "description": "Constrained decoding model; only returns the tool call.",
+                 "architecture": {"output_modalities": ["text"]},
+                 "supported_parameters": ["temperature", "max_tokens"],
+                 "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "~recursive/flint-latest:free", "name": "Recursive Flint Free",
+                 "description": "A text model.",
+                 "architecture": {"output_modalities": ["text"]},
+                 "supported_parameters": ["temperature", "max_tokens"],
+                 "pricing": {"prompt": "0", "completion": "0"}},
             ]}
 
     class Client:
@@ -212,4 +224,75 @@ def test_openrouter_free_model_discovery_rejects_paid_and_unmarked_models(monkey
     monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
 
     models = asyncio.run(providers.openrouter_free_models("test-key"))
-    assert models == ["vendor/free-model:free"]
+    assert models == ["vendor/free-model:free", "~recursive/flint-latest:free"]
+
+
+def test_openrouter_empty_router_choices_triggers_free_model_fallback(monkeypatch):
+    attempts = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        if model == "openrouter/free":
+            raise RuntimeError("provider returned no choices")
+        return {"status": "complete", "provider": provider, "model": model, "report": "review"}
+
+    async def fake_models(_key, limit=3):
+        return ["vendor/model-a:free"][:limit]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "complete"
+    assert result["fallback_used"] is True
+    assert attempts == ["openrouter/free", "vendor/model-a:free"]
+
+
+def test_openrouter_quota_exhaustion_does_not_trigger_fallback_discovery(monkeypatch):
+    attempts = []
+    discoveries = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        raise AIQuotaExceeded("quota exhausted")
+
+    async def fake_models(_key, limit=3):
+        discoveries.append(limit)
+        return ["vendor/model-a:free"]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "budget_exhausted"
+    assert attempts == ["openrouter/free"]
+    assert discoveries == []
+
+
+def test_openrouter_quota_exhaustion_stops_candidate_fallback(monkeypatch):
+    attempts = []
+
+    async def fake_review(provider, endpoint, api_key, model, signals, context):
+        attempts.append(model)
+        if model == "openrouter/free":
+            raise providers.OpenRouterNoFreeModel("no route")
+        raise AIQuotaExceeded("quota exhausted")
+
+    async def fake_models(_key, limit=3):
+        return ["vendor/model-a:free", "vendor/model-b:free"]
+
+    monkeypatch.setattr(providers, "_review", fake_review)
+    monkeypatch.setattr(providers, "openrouter_free_models", fake_models)
+
+    result = asyncio.run(providers._safe_openrouter_review(
+        "test-key", "openrouter/free", [{"symbol": "LTC/USD"}], {}
+    ))
+
+    assert result["status"] == "budget_exhausted"
+    assert attempts == ["openrouter/free", "vendor/model-a:free"]

@@ -49,7 +49,23 @@ async def openrouter_free_models(api_key: str = "", limit: int = 3) -> list[str]
                 continue
             model_id = row.get("id")
             pricing = row.get("pricing") or {}
+            architecture = row.get("architecture") or {}
+            output_modalities = architecture.get("output_modalities") or []
+            supported = set(row.get("supported_parameters") or [])
+            description = str(row.get("description") or "").lower()
+            model_name = str(row.get("name") or "").lower()
             if not isinstance(model_id, str) or not model_id.endswith(":free"):
+                continue
+            # This reviewer needs ordinary text generation, not a tool-only
+            # constrained decoder or a model that cannot accept our bounded
+            # chat-completion parameters.
+            if "text" not in output_modalities or "temperature" not in supported:
+                continue
+            if not ({"max_tokens", "max_completion_tokens"} & supported):
+                continue
+            if ("toolcall" in model_id.lower() or "toolcall" in model_name
+                    or "only returns the tool" in description
+                    or "constrained decoding model" in description):
                 continue
             try:
                 free_price = float(pricing.get("prompt")) == 0 and float(pricing.get("completion")) == 0
@@ -271,7 +287,13 @@ async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict],
     """Try OpenRouter free router, then up to three catalogued free models."""
     try:
         return await _review("OpenRouter", OPENROUTER_ENDPOINT, api_key, model, signals, context)
-    except OpenRouterNoFreeModel:
+    except AIQuotaExceeded:
+        return {"status": "budget_exhausted", "provider": "OpenRouter",
+                "error": "configured_daily_budget_or_provider_cooldown"}
+    except (OpenRouterNoFreeModel, RuntimeError):
+        # The free router can return HTTP 200 with an empty choices array when
+        # it cannot route to a free model. Treat that as a routing failure and
+        # attempt only explicitly catalogued :free models.
         alternatives = await openrouter_free_models(api_key, limit=3)
         attempted = []
         for candidate in alternatives:
@@ -283,12 +305,12 @@ async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict],
                 result["fallback_used"] = True
                 result["fallback_models_attempted"] = attempted
                 return result
-            except (OpenRouterNoFreeModel, RuntimeError, ValueError):
-                continue
             except AIQuotaExceeded:
                 return {"status": "budget_exhausted", "provider": "OpenRouter",
                         "error": "configured_daily_budget_or_provider_cooldown",
                         "fallback_models_attempted": attempted}
+            except (OpenRouterNoFreeModel, RuntimeError, ValueError):
+                continue
             except httpx.HTTPStatusError as exc:
                 return {"status": "error", "provider": "OpenRouter",
                         "error": f"HTTP {exc.response.status_code}",
