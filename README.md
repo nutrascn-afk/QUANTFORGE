@@ -59,7 +59,17 @@ Para activarlo:
 
 El ciclo de experimentos también puede iniciarse manualmente desde el panel **Generate and test experiments**. Requiere al menos 10 operaciones cerradas; la validación robusta exige 30 o más operaciones fuera de muestra por símbolo para que un candidato pueda pasar a revisión humana.
 
-El nivel gratuito, los modelos disponibles y sus cuotas pueden cambiar; comprueba el panel de Google AI Studio. En el nivel gratuito, Google indica que el contenido enviado puede utilizarse para mejorar sus productos. El resumen enviado contiene estadísticas y operaciones simuladas, no credenciales, pero revisa esta condición antes de activarlo. La IA puede equivocarse y sus propuestas son hipótesis: deben validarse con backtesting fuera de muestra y paper trading. Nunca se aplican automáticamente.
+### Comité multi-proveedor (Gemini + Groq + OpenRouter)
+
+El endpoint autenticado `POST /api/ai/committee` solicita tres perspectivas internas a Gemini y, en paralelo, llama a Groq y OpenRouter cuando están configurados. Las dos respuestas externas se registran por separado, con proveedor, modelo, latencia, uso de tokens y estado; los fallos de un proveedor no impiden recibir las otras respuestas. El número de proveedores independientes solo aumenta cuando una respuesta externa válida llega correctamente.
+
+En Render → `quantforge-api` → Environment, añade:
+- `GROQ_API_KEY`: clave de Groq.
+- `GROQ_MODEL`: por defecto `openai/gpt-oss-120b` (modelo actual recomendado por Groq para sustituir modelos retirados).
+- `OPENROUTER_API_KEY`: clave de OpenRouter.
+- `OPENROUTER_MODEL`: por defecto `openrouter/free`, que enruta a modelos gratuitos disponibles.
+
+El estado de cada proveedor se consulta en `GET /api/ai/providers`. Las claves nunca se muestran en la API, logs ni dashboard. OpenRouter limita el uso gratuito y su disponibilidad puede variar; Groq también aplica límites de cuota por cuenta/modelo. El comité es bajo demanda, no se invoca en cada vela ni en cada ciclo automático, para controlar cuota y latencia. Todos los resultados son advisory-only: no ejecutan órdenes, no modifican estrategias ni pueden anular PaperBroker o los límites de riesgo.
 
 Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `SCAN_TIMEFRAME`. En el blueprint de Render, `BOT_AUTORUN=true`; el bucle automático se inicia al arrancar FastAPI y no requiere pulsar Run. El intervalo predeterminado es 900 segundos (15 minutos).
 
@@ -79,7 +89,7 @@ No es HFT ni software financiero de producción; no garantiza datos en tiempo re
 
 ## Specialist agent architecture
 
-QUANTFORGE includes three core stages, seventeen deterministic specialists and one on-demand Gemini reviewer (21 roles in the roster).
+QUANTFORGE includes three core stages, seventeen deterministic specialists and three on-demand cloud AI providers/reviewers (23 roles in the roster).
 
 - **Market Regime:** classifies recent price action as bullish, bearish, or sideways using EMA structure and ATR-normalized slope.
 - **Anomaly Detection:** flags unusually large candle returns or volume versus a rolling baseline.
@@ -87,7 +97,10 @@ QUANTFORGE includes three core stages, seventeen deterministic specialists and o
 - **News Analysis:** screens configured RSS headlines for macro/event risk terms. It is keyword triage, not verified event-impact analysis.
 - **Sentiment Analysis:** calculates a transparent lexicon-based headline sentiment score; coverage and bias depend on RSS feeds.
 - **Position Supervisor:** in paper mode, an early exit requires both adverse EMA alignment on two completed candles and an opposing routed strategy signal. Existing stop-loss/take-profit rules remain active. A one-scan cooldown prevents immediate reversal.
-- **Gemini Decision Support:** on-demand second opinion for the latest candidate paper signals. It is advisory only and cannot authorize trades, bypass broker risk checks, alter risk limits, or activate strategies.
+- **Gemini Decision Support:** three on-demand perspectives from one provider for the latest candidate paper signals.
+- **Groq Independent Reviewer:** separate cloud provider called alongside Gemini; configured with `GROQ_API_KEY`.
+- **OpenRouter Independent Reviewer:** separate cloud provider using the free-model router by default; configured with `OPENROUTER_API_KEY`.
+- All three are advisory only and cannot authorize trades, bypass broker risk checks, alter risk limits, or activate strategies.
 
 - **Liquidity Proxy:** uses OHLCV dollar-volume proxies only; it is not order-book depth.
 - **Volatility Forecast:** EWMA and realized-volatility estimates, labelled as historical estimates rather than guaranteed forecasts.

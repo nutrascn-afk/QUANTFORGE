@@ -17,6 +17,7 @@ from .paper import PaperBroker
 from .store import Store
 from .cloud_store import SupabasePersistence
 from .agents import AgentPipeline,gemini_decision_support,gemini_committee_review
+from .ai_providers import run_independent_reviews,provider_status
 from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
     record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
@@ -759,6 +760,8 @@ AGENT_ROSTER=[
  ("trade_review","Trade Review","automatic"),
  ("black_swan","Black Swan Risk","heuristic_alerts"),
  ("ai_decision_support","Gemini Decision Support","on_demand"),
+ ("ai_groq_reviewer","Groq Independent Reviewer","on_demand"),
+ ("ai_openrouter_reviewer","OpenRouter Independent Reviewer","on_demand"),
 ]
 
 @app.get("/api/agents")
@@ -770,6 +773,10 @@ def agent_status():
         last=last_runs.get(agent_id)
         if agent_id=="ai_decision_support":
             status="configured" if settings.gemini_api_keys else "not_configured"
+        elif agent_id=="ai_groq_reviewer":
+            status="configured" if settings.groq_api_key else "not_configured"
+        elif agent_id=="ai_openrouter_reviewer":
+            status="configured" if settings.openrouter_api_key else "not_configured"
         elif not last:
             status="idle"
         else:
@@ -793,16 +800,16 @@ async def ai_committee(req:DecisionSupportRequest):
     try:
         result=await gemini_committee_review(req.signals,req.context,settings.gemini_model,settings.gemini_api_keys)
         result["decision_intelligence"]=build_decision_intelligence(req.signals,req.context)
-        secondary=await advise(req.signals[0],req.context)
-        if secondary.get("provider")=="ollama":
-            result["secondary_analyst"]={"status":"complete","provider":"Ollama","model":secondary.get("model"),
-                "report":secondary.get("summary"),"caution":secondary.get("caution")}
-            result["decision_intelligence"]["safety"]["independent_provider_count"]=2
-        else:
-            result["secondary_analyst"]={"status":"error" if secondary.get("fallback_reason") else "not_configured",
-                "provider":"Ollama" if secondary.get("fallback_reason") else None,
-                "required_setting":"OLLAMA_URL","error":secondary.get("fallback_reason"),
-                "note":"Gemini perspectives are not independent. Configure and verify a separate Ollama provider for a second opinion."}
+        independent=await run_independent_reviews(
+            req.signals,req.context,
+            settings.groq_api_key,settings.groq_model,
+            settings.openrouter_api_key,settings.openrouter_model)
+        result["independent_reviews"]=independent["providers"]
+        result["successful_independent_providers"]=independent["successful_independent_providers"]
+        result["decision_intelligence"]["safety"]["independent_provider_count"]=1+independent["successful_independent_providers"]
+        result["decision_intelligence"]["safety"]["independent_provider_note"]=(
+            "Gemini aporta tres perspectivas de un único proveedor; Groq y OpenRouter solo cuentan si responden correctamente."
+        )
         result["decision_recorded_at"]=datetime.now(timezone.utc).isoformat()
         store.log("ai_committee_review",result)
         return result
@@ -812,15 +819,14 @@ async def ai_committee(req:DecisionSupportRequest):
 
 @app.get("/api/ai/providers")
 def ai_provider_status():
-    ollama_configured=bool(os.getenv("OLLAMA_URL","").strip())
     return {
         "gemini":{"configured":bool(settings.gemini_api_keys),"configured_keys":len(settings.gemini_api_keys),
-                 "model":settings.gemini_model,"perspectives":3},
-        "ollama":{"configured":ollama_configured,
-                  "model":os.getenv("OLLAMA_MODEL","qwen2.5:3b") if ollama_configured else None,
-                  "independent_provider":True,
-                  "required_setting":None if ollama_configured else "OLLAMA_URL"},
-        "committee_note":"Three Gemini roles share one provider; Ollama counts as a second independent provider only after a successful response.",
+                 "model":settings.gemini_model,"perspectives":3,"independent_provider_count":1},
+        **provider_status(settings.groq_api_key,settings.groq_model,
+                          settings.openrouter_api_key,settings.openrouter_model),
+        "ollama":{"configured":False,"deprecated_for_committee":True,
+                  "note":"El comité ya utiliza proveedores cloud; Ollama local no se considera proveedor disponible en Render."},
+        "committee_note":"Gemini, Groq y OpenRouter son proveedores distintos. Cada proveedor externo solo cuenta tras una respuesta válida.",
         "safety":"advisory-only; paper-only; no risk override or live order execution",
     }
 
