@@ -1,8 +1,23 @@
-"""Bounded summaries for per-agent run diagnostics."""
+"""Bounded, thread-safe-friendly telemetry primitives for QUANTFORGE agents."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
 
 
-def compact_agent_payload(value, depth=0):
-    """Keep agent diagnostics useful without returning unbounded scan/news payloads."""
+HEALTHY_STATUSES = {
+    "complete", "historical_conditional_statistics", "proxy_only",
+    "estimated", "indicative_only", "small_sample", "throttled",
+    "normal",
+}
+IDLE_STATUSES = {
+    "idle", "insufficient_data", "configured_on_demand",
+    "not_configured", "unavailable", "pending",
+}
+
+
+def compact_agent_payload(value: Any, depth: int = 0) -> Any:
+    """Keep diagnostics useful while bounding nested payload size."""
     if depth >= 4:
         return str(value)[:320]
     if isinstance(value, dict):
@@ -17,3 +32,40 @@ def compact_agent_payload(value, depth=0):
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return str(value)[:320]
+
+
+def agent_health_status(status: str | None) -> str:
+    """Translate a run result into dashboard health without hiding failures."""
+    normalized = str(status or "unknown").strip().lower()
+    if normalized in IDLE_STATUSES:
+        return "idle"
+    if normalized in HEALTHY_STATUSES:
+        return "active"
+    return "degraded"
+
+
+def build_agent_record(
+    status: str,
+    detail: str = "",
+    input_data: dict | None = None,
+    output: Any = None,
+    error: str | None = None,
+    run_ts: str | None = None,
+    duration_ms: int | float | None = None,
+) -> dict:
+    """Build a bounded last-run record; callers own synchronization."""
+    record = {
+        "status": str(status or "unknown")[:48],
+        "health": agent_health_status(status),
+        "detail": str(detail or "")[:320],
+        "ts": run_ts or datetime.now(timezone.utc).isoformat(),
+        "input": compact_agent_payload(input_data or {}),
+        "output": compact_agent_payload(output if output is not None else detail),
+        "error": str(error)[:320] if error else None,
+    }
+    if duration_ms is not None:
+        try:
+            record["duration_ms"] = max(0, round(float(duration_ms)))
+        except (TypeError, ValueError):
+            pass
+    return record
