@@ -186,6 +186,7 @@ def build_decision_intelligence(signals: list[dict], context: Any) -> dict:
                 "expected_calibration_error": _number(forecast.get("expected_calibration_error"), 1.0),
                 "drift_status": (forecast.get("drift") or {}).get("status", "unknown") if isinstance(forecast.get("drift"), dict) else "unknown",
                 "reliability_factor": round(reliability, 4),
+                "reliability_notes": reliability_notes,
                 "forecast_quality": forecast.get("forecast_quality"),
                 "out_of_sample_accuracy": forecast.get("out_of_sample_accuracy"),
                 "out_of_sample_brier": forecast.get("out_of_sample_brier"),
