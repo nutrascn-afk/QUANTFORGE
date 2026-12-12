@@ -17,6 +17,15 @@ class Position:
     entry_fee: float
     opened_at: str
     strategy: str
+    initial_stop: float | None = None
+    best_price: float | None = None
+
+    def __post_init__(self):
+        # Backward-compatible defaults for snapshots created before position intelligence.
+        if self.initial_stop is None:
+            self.initial_stop = float(self.stop)
+        if self.best_price is None:
+            self.best_price = float(self.entry)
 
 
 class PaperBroker:
@@ -79,17 +88,22 @@ class PaperBroker:
         for raw in state.get("positions", []):
             position = Position(**raw)
             numbers = (position.quantity, position.entry, position.stop, position.target,
-                       position.margin, position.entry_fee)
+                       position.margin, position.entry_fee, position.initial_stop,
+                       position.best_price)
             if (not position.symbol or position.side not in ("long", "short")
                     or not all(math.isfinite(float(v)) for v in numbers)
                     or position.quantity <= 0 or position.entry <= 0
                     or position.stop <= 0 or position.target <= 0
                     or position.margin < 0 or position.entry_fee < 0):
                 raise ValueError("Invalid persisted paper position.")
-            if position.side == "long" and not position.stop < position.entry < position.target:
-                raise ValueError("Persisted long position has invalid stop/target geometry.")
-            if position.side == "short" and not position.target < position.entry < position.stop:
-                raise ValueError("Persisted short position has invalid stop/target geometry.")
+            if position.side == "long" and not position.initial_stop < position.entry < position.target:
+                raise ValueError("Persisted long position has invalid initial stop/target geometry.")
+            if position.side == "short" and not position.target < position.entry < position.initial_stop:
+                raise ValueError("Persisted short position has invalid initial stop/target geometry.")
+            if position.side == "long" and position.best_price < position.entry:
+                raise ValueError("Persisted long position has invalid best price.")
+            if position.side == "short" and position.best_price > position.entry:
+                raise ValueError("Persisted short position has invalid best price.")
             positions[position.symbol] = position
         marks = {}
         for key, value in state.get("marks", {}).items():

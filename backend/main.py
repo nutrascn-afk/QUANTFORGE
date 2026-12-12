@@ -1,4 +1,5 @@
 import asyncio
+import math
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
@@ -31,6 +32,7 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
     walk_forward_validation, portfolio_allocation, portfolio_stress_test)
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
+from .position_intelligence import assess_position
 from .strategy_lab import strategy_lab_report
 from .execution_sim import simulate_execution
 from .advanced_research import replay_execution
@@ -389,13 +391,18 @@ def supervise_open_positions_once():
                 current=broker.positions.get(position.symbol)
                 if current is None:
                     continue
-                if volatility>0:
-                    direction=1 if current.side=="long" else -1
-                    favourable=(price-current.entry)*direction
-                    if favourable>=2*volatility:
-                        candidate=price-2*volatility if current.side=="long" else price+2*volatility
-                        tightened=broker.tighten_stop(position.symbol,candidate,price)
-                        changed=changed or bool(tightened.get("updated"))
+                previous_best = current.best_price
+                if math.isfinite(price) and price > 0:
+                    if current.side == "long":
+                        current.best_price = max(float(current.best_price or current.entry), price)
+                    else:
+                        current.best_price = min(float(current.best_price or current.entry), price)
+                management = assess_position(current, price, volatility)
+                candidate = management.get("proposed_stop")
+                if candidate is not None:
+                    tightened = broker.tighten_stop(position.symbol, candidate, price)
+                    changed = changed or bool(tightened.get("updated"))
+                changed = changed or current.best_price != previous_best
                 result=broker.mark(position.symbol,price)
                 checked+=1
             if result and result.get("closed"):
@@ -761,6 +768,26 @@ def research_robustness(req:RobustnessRequest):
             "warning":"Historical simulation and bootstrap sensitivity analysis; not a forecast."}
     except Exception as exc:
         raise HTTPException(502,f"Research validation unavailable: {exc}")
+
+@app.get("/api/positions/intelligence")
+def positions_intelligence():
+    """Read-only per-position R-multiple, stop/target distance and protection stage."""
+    with broker_lock:
+        positions = list(broker.positions.values())
+        marks = dict(broker.marks)
+    rows = []
+    for position in positions:
+        mark = marks.get(position.symbol, position.entry)
+        rows.append(assess_position(position, mark))
+    return {
+        "as_of": datetime.now(timezone.utc).isoformat(),
+        "mode": "paper-only",
+        "positions_seen": len(rows),
+        "last_supervision_cycle": last_position_supervision_cycle,
+        "positions": rows,
+        "policy": "Advisory metrics plus automatic break-even/ATR stop protection; no position is opened or enlarged.",
+    }
+
 
 @app.get("/api/portfolio/valuation")
 def portfolio_valuation():
