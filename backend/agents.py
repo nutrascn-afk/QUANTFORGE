@@ -5,7 +5,6 @@ from .specialists import (market_regime, anomaly_detection, correlation_analysis
     news_analysis, sentiment_analysis, position_supervisor)
 from .portfolio_budget import dynamic_risk_budget
 from .ai_intelligence import aggregate_committee_reviews
-from .ai_committee import parse_committee_report
 from .quant_research import (volatility_forecast, liquidity_proxy, pattern_recognition,
     execution_quality, black_swan_risk, portfolio_allocation, trade_review,
     derive_timeframe_frames, multi_timeframe_analysis, historical_scenario_analysis,
@@ -284,45 +283,4 @@ async def gemini_committee_review(signals,context,model,api_keys=()):
     aggregate=aggregate_committee_reviews(reviews)
     return {"provider":"Gemini API","model":model,**aggregate,"reviews":reviews,
         "independent_provider_count":1,
-        "notice":"Three perspectives from the same configured Gemini model; not three independent providers. No member can approve, execute or override paper-broker risk controls."}def aggregate_committee_reviews(reviews: list[dict]) -> dict:
-    """Aggregate only schema-valid JSON verdicts; free-form model text is never a vote."""
-    votes = []
-    failures = []
-    for review in reviews or []:
-        if not isinstance(review, dict):
-            failures.append({"reviewer": "unknown", "reason": "invalid_review_record"})
-            continue
-        role = str(review.get("role") or "unknown")
-        if review.get("status") != "complete":
-            failures.append({"reviewer": role, "reason": str(review.get("error") or "review_failed")[:120]})
-            continue
-        verdict, error = parse_committee_report(review.get("report"))
-        if error:
-            failures.append({"reviewer": role, "reason": error})
-            continue
-        votes.append({"role": role, "verdict": verdict})
-    values = {item["verdict"] for item in votes}
-    conflicts = len(values) > 1
-    if "reject_for_review" in values:
-        consensus = "reject_for_review"
-    elif values == {"insufficient_data"}:
-        consensus = "insufficient_data"
-    elif conflicts:
-        consensus = "mixed_review_required"
-    elif values == {"review_only"}:
-        consensus = "review_only"
-    else:
-        consensus = "insufficient_data"
-    return {
-        "consensus": consensus,
-        "member_verdicts": votes,
-        "contradictions": ([{"type": "committee_verdict_disagreement",
-            "severity": "high" if "reject_for_review" in values else "medium",
-            "votes": votes,
-            "note": "Los revisores discrepan; no se interpreta como aprobación."}] if conflicts else []),
-        "completed_reviews": len(votes),
-        "received_reviews": sum(1 for item in (reviews or []) if isinstance(item, dict) and item.get("status") == "complete"),
-        "committee_size": len(reviews or []),
-        "invalid_or_failed_reviews": failures,
-        "advisory_only": True,
-    }
+        "notice":"Three perspectives from the same configured Gemini model; not three independent providers. No member can approve, execute or override paper-broker risk controls."}
