@@ -1192,7 +1192,9 @@ async def ai_committee(req:DecisionSupportRequest):
         result["successful_independent_providers"]=independent["successful_independent_providers"]
         result["committee_consensus"]=aggregate_ai_committee(
             result,result.get("independent_reviews"))
-        result["decision_intelligence"]["safety"]["independent_provider_count"]=1+independent["successful_independent_providers"]
+        result["decision_intelligence"]["safety"]["independent_provider_count"]=result["committee_consensus"]["provider_count"]
+        result["decision_intelligence"]["safety"]["committee_consensus_is_advisory"]=True
+        result["decision_intelligence"]["safety"]["risk_override"]=False
         result["decision_intelligence"]["safety"]["independent_provider_note"]=(
             "Gemini aporta tres perspectivas de un único proveedor; Groq y OpenRouter solo cuentan si responden correctamente."
         )
