@@ -271,7 +271,10 @@ async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict],
     """Try OpenRouter free router, then up to three catalogued free models."""
     try:
         return await _review("OpenRouter", OPENROUTER_ENDPOINT, api_key, model, signals, context)
-    except OpenRouterNoFreeModel:
+    except (OpenRouterNoFreeModel, RuntimeError):
+        # The free router can return HTTP 200 with an empty choices array when
+        # it cannot route to a free model. Treat that as a routing failure and
+        # attempt only explicitly catalogued :free models.
         alternatives = await openrouter_free_models(api_key, limit=3)
         attempted = []
         for candidate in alternatives:
