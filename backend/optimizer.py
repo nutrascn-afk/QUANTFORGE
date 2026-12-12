@@ -152,12 +152,21 @@ def evaluate_experiments(market_data, symbols, market, timeframe, initial_balanc
                          fee_rate, spread_bps, slippage_bps, risk_fraction, experiments):
     output=[]
     selected_symbols=list(symbols[:5])
+    frames={}
+    fetch_errors={}
+    # Fetch each market/symbol history once and reuse it for every candidate.
+    for symbol in selected_symbols:
+        try:
+            frames[symbol]=market_data.candles(symbol,market,timeframe,1500)
+        except Exception as exc:
+            fetch_errors[symbol]=str(exc)[:240]
     for experiment in experiments:
         symbol_results=[]
         for symbol in selected_symbols:
             try:
-                frame=market_data.candles(symbol,market,timeframe,1500)
-                wf=_walk_forward_symbol(frame,experiment["params"],initial_balance,
+                if symbol not in frames:
+                    raise ValueError(fetch_errors.get(symbol,"Historical data unavailable."))
+                wf=_walk_forward_symbol(frames[symbol],experiment["params"],initial_balance,
                     fee_rate,spread_bps,slippage_bps,risk_fraction,folds=3)
                 symbol_results.append({"symbol":symbol,"walk_forward":wf})
             except Exception as exc:
