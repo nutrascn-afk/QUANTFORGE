@@ -39,6 +39,7 @@ from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .position_intelligence import assess_position, resolve_bar_exit
 from .persistence_safety import lock_broker_on_restore_failure, cloud_persistence_allows_entries
+from .ai_schedule import daily_review_due
 from .portfolio_budget import dynamic_risk_budget
 from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
@@ -403,9 +404,9 @@ async def daily_ai_review_loop():
         try:
             now=datetime.now(timezone.utc)
             last=store.last_daily_review()
-            last_date=(last or {}).get("ts","")[:10]
+            last_ts=(last or {}).get("ts")
             if (settings.ai_daily_review_enabled and settings.gemini_api_keys
-                    and now.hour==23 and now.minute>=55 and last_date!=now.date().isoformat()
+                    and daily_review_due(now,last_ts)
                     and store.daily_review_summary().get("closed_trades",0)>0):
                 await run_daily_ai_review()
                 await run_ai_experiment_cycle()
