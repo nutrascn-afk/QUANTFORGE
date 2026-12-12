@@ -8,6 +8,7 @@ class FakeStore:
         self.events = []
         self.provider_limits = {}
         self.provider_at = None
+        self.provider_last_status = None
 
     def ai_quota_usage_today(self, provider, day):
         rows = [e for e in self.events if e["provider"] == provider]
@@ -16,6 +17,7 @@ class FakeStore:
             "tokens": sum(int((e.get("usage") or {}).get("total_tokens") or 0) for e in rows),
             "provider_reported_limits": self.provider_limits,
             "provider_reported_at": self.provider_at,
+            "provider_last_status": self.provider_last_status,
         }
 
     def log(self, kind, payload):
@@ -93,3 +95,17 @@ def test_expired_provider_request_window_allows_next_call():
     store.provider_at = (datetime.now(timezone.utc) - timedelta(seconds=45)).isoformat()
     manager = AIQuotaManager(store)
     manager.reserve("groq", "model", 100)
+
+
+def test_rate_limit_cooldown_survives_manager_restart():
+    store = FakeStore()
+    store.provider_last_status = "rate_limited"
+    store.provider_limits = {"retry_after_seconds": "30"}
+    store.provider_at = datetime.now(timezone.utc).isoformat()
+    restarted_manager = AIQuotaManager(store)
+    try:
+        restarted_manager.reserve("gemini", "model", 100)
+    except AIQuotaExceeded as exc:
+        assert "persisted provider cooldown" in str(exc)
+    else:
+        raise AssertionError("persisted provider cooldown should block after restart")
