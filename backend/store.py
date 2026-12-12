@@ -134,12 +134,13 @@ class Store:
         """Aggregate persisted external-AI request/token usage for one UTC day."""
         with self.connect() as db:
             rows=db.execute(
-                "SELECT payload FROM events WHERE kind='ai_quota_usage' AND ts>=?",
+                "SELECT ts,payload FROM events WHERE kind='ai_quota_usage' AND ts>=?",
                 (day+"T00:00:00+00:00",)
             ).fetchall()
         requests=0
         tokens=0
         latest_limits={}
+        latest_at=None
         for row in rows:
             try:
                 payload=json.loads(row["payload"])
@@ -151,6 +152,7 @@ class Store:
                     tokens+=int(value)
                 if payload.get("rate_limits"):
                     latest_limits=payload["rate_limits"]
+                    latest_at=row["ts"]
             except (TypeError,ValueError):
                 continue
-        return {"requests":requests,"tokens":tokens,"provider_reported_limits":latest_limits}
+        return {"requests":requests,"tokens":tokens,"provider_reported_limits":latest_limits,"provider_reported_at":latest_at}
