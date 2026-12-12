@@ -101,3 +101,54 @@ def test_malformed_provider_json_releases_reserved_quota(monkeypatch):
     assert manager.reserved == 0
     assert manager.records[0][2] == "error"
     assert manager.records[0][3]["error"] == "invalid_provider_response"
+
+
+def test_http_200_without_choices_is_not_counted_as_success(monkeypatch):
+    class TrackingQuotaManager:
+        def __init__(self):
+            self.reserved = 0
+            self.records = []
+
+        def reserve(self, *args, **kwargs):
+            self.reserved += 1
+
+        def record(self, provider, model, status, usage=None, **kwargs):
+            self.reserved -= 1
+            self.records.append((status, usage, kwargs))
+
+    class Response:
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"error": {"message": "No available free model"}, "usage": {"total_tokens": 10}}
+
+    class Client:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    manager = TrackingQuotaManager()
+    monkeypatch.setattr(providers, "_quota_manager", manager)
+    monkeypatch.setattr(providers.httpx, "AsyncClient", Client)
+
+    with pytest.raises(RuntimeError, match="no choices"):
+        asyncio.run(providers._review(
+            "OpenRouter", providers.OPENROUTER_ENDPOINT, "test-key",
+            "openrouter/free", [{"symbol": "LTC/USD"}], {},
+        ))
+
+    assert manager.reserved == 0
+    assert len(manager.records) == 1
+    assert manager.records[0][0] == "error"
+    assert manager.records[0][1] is None
