@@ -46,6 +46,9 @@ scan_lock=Lock()
 research_lock=RLock()
 latest_research={}
 latest_research_frames={}
+# Keep the latest full research snapshot for the configured six-market universe
+# plus a small buffer for manual scans. Prevent unbounded growth from arbitrary symbols.
+MAX_RESEARCH_CACHE_SYMBOLS = 64
 agent_last_runs={}
 last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
@@ -966,7 +969,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    with broker_lock:
     position=broker.positions.get(symbol)
     open_positions_snapshot=dict(broker.positions)
-    trade_history_snapshot=list(broker.trades)
+    # Trade review only uses the most recent 100 records; avoid copying lifetime history.
+    trade_history_snapshot=list(broker.trades[-100:])
    order_book=None
    if market=="crypto":
     try:order_book=market_data.order_book(symbol,market,20)
@@ -994,6 +998,9 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
          "data_as_of": data_as_of.isoformat(),
          "data_provider": frame.attrs.get("provider", "unknown"),
      }, market, timeframe)
+    # Refresh insertion order so the cache evicts least-recently-used symbols.
+    latest_research.pop(symbol, None)
+    latest_research_frames.pop(symbol, None)
     latest_research[symbol]={"symbol":symbol,"market":market,"timeframe":timeframe,
         "ts":datetime.now(timezone.utc).isoformat(),
         "data_provider":frame.attrs.get("provider","unknown"),
@@ -1003,6 +1010,10 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
         "risk_multiplier":analysis.get("risk_multiplier"),"specialists":analysis.get("specialists",{}),
         "gate":analysis.get("specialist_gate",{})}
     latest_research_frames[symbol]=frame
+    while len(latest_research) > MAX_RESEARCH_CACHE_SYMBOLS:
+        oldest=next(iter(latest_research))
+        latest_research.pop(oldest, None)
+        latest_research_frames.pop(oldest, None)
     supervisor_closed=False
    closed=None
    selected=analysis["selected_signal"]
