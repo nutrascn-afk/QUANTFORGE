@@ -185,7 +185,8 @@ def rank_strategy_candidates(signals, regime="unknown", volatility_regime="stabl
     return [row["signal"] for row in rows],report
 
 
-def route_signals(signals, regime="unknown", volatility_regime="stable"):
+def route_signals(signals, regime="unknown", volatility_regime="stable",
+                  regime_confidence=0.0):
     """Compatibility filter for regime eligibility, followed by deterministic ranking."""
     if not signals:
         return []
@@ -204,4 +205,4 @@ def route_signals(signals, regime="unknown", volatility_regime="stable"):
         breakout=[s for s in preferred if _strategy_family(s)=="breakout"]
         if breakout:
             preferred=breakout
-    return rank_strategy_candidates(preferred,regime,volatility_regime,0.0)[0]
+    return rank_strategy_candidates(preferred,regime,volatility_regime,regime_confidence)[0]
