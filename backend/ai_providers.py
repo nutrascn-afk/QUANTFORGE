@@ -123,7 +123,8 @@ def _prompt(signals: list[dict], context: Any) -> str:
 
 
 async def _review(provider: str, endpoint: str, api_key: str, model: str,
-                  signals: list[dict], context: Any) -> dict:
+                  signals: list[dict], context: Any,
+                  bypass_provider_cooldown: bool = False) -> dict:
     started = time.monotonic()
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     if provider == "OpenRouter":
@@ -173,7 +174,8 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
                         f"({remaining} of {limit} requests remaining)."
                     )
     if _quota_manager:
-        _quota_manager.reserve(provider.lower(), model, reserved_tokens)
+        _quota_manager.reserve(provider.lower(), model, reserved_tokens,
+                              bypass_cooldown=bypass_provider_cooldown)
         reserved = True
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -283,6 +285,25 @@ async def _safe_review(provider: str, endpoint: str, api_key: str, model: str,
         return {"status": "error", "provider": provider, "error": "provider_request_failed"}
 
 
+def _is_openrouter_upstream_429(exc: httpx.HTTPStatusError) -> bool:
+    """Distinguish a provider's model-level 429 from OpenRouter account-wide limits."""
+    if exc.response.status_code != 429:
+        return False
+    try:
+        payload = exc.response.json()
+    except (ValueError, TypeError):
+        return False
+    error = payload.get("error") if isinstance(payload, dict) else None
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    if not isinstance(metadata, dict):
+        return False
+    # OpenRouter documents provider_code as the upstream provider's status.
+    try:
+        return int(metadata.get("provider_code")) == 429
+    except (TypeError, ValueError):
+        return False
+
+
 async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict], context: Any) -> dict:
     """Try OpenRouter free router, then up to three catalogued free models."""
     try:
@@ -290,6 +311,46 @@ async def _safe_openrouter_review(api_key: str, model: str, signals: list[dict],
     except AIQuotaExceeded:
         return {"status": "budget_exhausted", "provider": "OpenRouter",
                 "error": "configured_daily_budget_or_provider_cooldown"}
+    except httpx.HTTPStatusError as exc:
+        # Only an upstream model/provider 429 is eligible for model failover.
+        # OpenRouter's own free-tier daily/minute quota is account-wide; cycling
+        # model IDs would waste attempts and can consume the remaining quota.
+        if not _is_openrouter_upstream_429(exc):
+            return {"status": "error", "provider": "OpenRouter",
+                    "error": f"HTTP {exc.response.status_code}"}
+        alternatives = await openrouter_free_models(api_key, limit=3)
+        attempted = []
+        for candidate in alternatives:
+            if candidate == model or candidate in attempted:
+                continue
+            attempted.append(candidate)
+            try:
+                result = await _review(
+                    "OpenRouter", OPENROUTER_ENDPOINT, api_key, candidate,
+                    signals, context, bypass_provider_cooldown=True,
+                )
+                result["fallback_used"] = True
+                result["fallback_reason"] = "upstream_rate_limit"
+                result["fallback_models_attempted"] = attempted
+                return result
+            except AIQuotaExceeded:
+                return {"status": "budget_exhausted", "provider": "OpenRouter",
+                        "error": "configured_daily_budget_or_provider_cooldown",
+                        "fallback_models_attempted": attempted}
+            except httpx.HTTPStatusError as fallback_exc:
+                if _is_openrouter_upstream_429(fallback_exc):
+                    continue
+                return {"status": "error", "provider": "OpenRouter",
+                        "error": f"HTTP {fallback_exc.response.status_code}",
+                        "fallback_models_attempted": attempted}
+            except (OpenRouterNoFreeModel, RuntimeError, ValueError):
+                continue
+            except httpx.RequestError:
+                return {"status": "error", "provider": "OpenRouter",
+                        "error": "network_or_timeout", "fallback_models_attempted": attempted}
+        return {"status": "error", "provider": "OpenRouter",
+                "error": "all_free_models_rate_limited_or_unavailable",
+                "fallback_models_attempted": attempted}
     except (OpenRouterNoFreeModel, RuntimeError):
         # The free router can return HTTP 200 with an empty choices array when
         # it cannot route to a free model. Treat that as a routing failure and
