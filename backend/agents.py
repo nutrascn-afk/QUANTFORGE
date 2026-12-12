@@ -17,87 +17,211 @@ class AgentPipeline:
             fee_rate=.001, spread_bps=2, slippage_bps=3, order_book=None,
             macro_context=None):
         stages=[{"agent":"market_validation","status":"complete","detail":f"{len(frame)} candles received"}]
-        try:
-            regime=market_regime(frame)
-            anomaly=anomaly_detection(frame)
-            volatility=volatility_forecast(frame)
-            news=news_analysis(news_items or [])
-            sentiment=sentiment_analysis(news_items or [])
-            correlations=correlation_analysis(market_frames or {symbol:frame})
-            multi=multi_timeframe_analysis(derive_timeframe_frames(frame,timeframe))
-            scenarios=historical_scenario_analysis(frame)
-            signals=generate_all_signals(frame,symbol)
-            routed=route_signals(signals,regime.get("regime","unknown"),volatility.get("volatility_regime","stable"))
-            selected=max(routed,key=lambda s:s.confidence) if routed else None
-            stages.extend([
-                {"agent":"strategy_ensemble","status":"complete","detail":f"{len(signals)} candidates; {len(routed)} passed regime router"},
-                {"agent":"risk_review","status":"complete","detail":"Hard broker limits remain authoritative."},
-                {"agent":"market_regime","status":regime["status"],"detail":regime.get("regime","unknown"),"result":regime},
-                {"agent":"anomaly_detection","status":anomaly["status"],"detail":anomaly.get("detail",""),"result":anomaly},
-                {"agent":"correlation_analysis","status":correlations["status"],"detail":f"{len(correlations['pairs'])} pairs evaluated within this market scan","result":correlations},
-                {"agent":"news_analysis","status":news["status"],"detail":f"{news['headline_count']} headlines screened","result":news},
-                {"agent":"sentiment_analysis","status":sentiment["status"],"detail":sentiment.get("label","unknown"),"result":sentiment},
-            ])
-            supervision=position_supervisor(position,frame,selected.__dict__ if selected else None) if position else {
-                "status":"idle","action":"none","reason":"No open position for this symbol.","automatic_close":False}
-            stages.append({"agent":"position_supervisor","status":supervision["status"],"detail":supervision["reason"],"result":supervision})
-            liquidity=liquidity_proxy(frame)
-            stages.append({"agent":"liquidity","status":liquidity["status"],"detail":liquidity.get("method",""),"result":liquidity})
-            stages.append({"agent":"volatility_forecast","status":volatility["status"],"detail":volatility.get("volatility_regime","unknown"),"result":volatility})
-            order_flow=order_flow_analysis(order_book)
-            stages.append({"agent":"order_flow","status":order_flow["status"],
-                "detail":order_flow.get("note",order_flow.get("detail","")),"result":order_flow})
-            macro=dict(macro_context or {"status":"pending","indicators":[]})
-            macro["risk_headlines"]=news.get("risk_headlines",[])
-            macro["news_status"]=news.get("status","unavailable")
-            macro["detail"]=f"{len(macro.get('indicators',[]))} public US macro indicators · {macro.get('status','unavailable')} · RSS risk headlines {len(macro['risk_headlines'])}"
-            stages.append({"agent":"macro_economics","status":macro.get("status","unavailable"),
-                "detail":macro["detail"],"result":macro})
-            stages.append({"agent":"multi_timeframe","status":multi["status"],"detail":multi.get("alignment","unknown"),"result":multi})
-            predictive=predictive_direction_model(frame)
-            stages.append({"agent":"predictive_model","status":predictive["status"],
-                "detail":predictive.get("model_direction","unknown"),"result":predictive})
-            patterns=pattern_recognition(frame)
-            stages.append({"agent":"pattern_recognition","status":patterns["status"],"detail":", ".join(patterns.get("patterns",[])) or "No named pattern detected","result":patterns})
-            allocation=portfolio_allocation(market_frames or {symbol:frame})
-            budget=dynamic_risk_budget(market_frames or {symbol:frame},symbol,open_positions)
-            allocation_result={**allocation,"risk_budget":budget}
-            stages.append({"agent":"portfolio_allocation","status":budget["status"],"detail":budget.get("method",budget.get("reason","")),"result":allocation_result})
-            execution=execution_quality(fee_rate,spread_bps,slippage_bps)
-            stages.append({"agent":"execution_quality","status":execution["status"],"detail":f"Estimated round-trip cost {execution['estimated_round_trip_cost_bps']} bps","result":execution})
-            review=trade_review((trade_history or [])[-100:])
-            stages.append({"agent":"trade_review","status":review["status"],"detail":f"{review.get('closed_trades',0)} closed trades in sample","result":review})
-            black_swan=black_swan_risk(anomaly,news)
-            stages.append({"agent":"black_swan","status":black_swan["status"],"detail":black_swan["level"],"result":black_swan})
-            risk=risk_throttle(volatility,anomaly,black_swan,trade_history)
-            stages[2]["detail"]="Hard broker limits plus volatility/event risk throttle: "+risk["reason"]
-            stages.append({"agent":"ai_decision_support","status":"configured_on_demand","detail":"Gemini is called only when requested; no AI request is sent on every scan."})
-            gate_reasons=[]
-            if anomaly.get("anomaly"):gate_reasons.append("Abnormal return/volume detected; new entries blocked.")
-            if black_swan.get("level")=="elevated":gate_reasons.append("Combined price anomaly and event-risk headline; new entries blocked.")
-            if risk.get("risk_multiplier",0)<=0:gate_reasons.append(risk["reason"])
-            if budget.get("risk_scale",0)<=0:gate_reasons.append(budget.get("reason","Portfolio risk budget unavailable; new entries blocked."))
-            held=set((open_positions or {}).keys())-{symbol}
+        agent_errors={}
+
+        def safe_call(agent_id, function, fallback):
+            """Isolate a specialist failure so later agents can still run."""
+            try:
+                return function()
+            except Exception as exc:
+                agent_errors.setdefault(agent_id,
+                    f"{type(exc).__name__}: {str(exc)[:220]}")
+                return fallback
+
+        def add_stage(agent_id, status, detail, result=None):
+            error=agent_errors.get(agent_id)
+            if error:
+                status="error"
+                detail=error
+                result={"error":error}
+            record={"agent":agent_id,"status":status,"detail":str(detail)[:320]}
+            if result is not None:
+                record["result"]=result
+            stages.append(record)
+            return record
+
+        regime=safe_call("market_regime",lambda:market_regime(frame),
+            {"status":"error","regime":"unknown","confidence":0.0})
+        anomaly=safe_call("anomaly_detection",lambda:anomaly_detection(frame),
+            {"status":"error","anomaly":True,"detail":"Anomaly detector failed; new entries blocked."})
+        volatility=safe_call("volatility_forecast",lambda:volatility_forecast(frame),
+            {"status":"error","volatility_regime":"unknown","atr":None})
+        news=safe_call("news_analysis",lambda:news_analysis(news_items or []),
+            {"status":"error","headline_count":0,"risk_headlines":[],"detail":"News analysis failed."})
+        sentiment=safe_call("sentiment_analysis",lambda:sentiment_analysis(news_items or []),
+            {"status":"error","label":"unknown"})
+        correlations=safe_call("correlation_analysis",
+            lambda:correlation_analysis(market_frames or {symbol:frame}),
+            {"status":"error","pairs":[],"high_correlation_pairs":[]})
+        multi=safe_call("multi_timeframe",
+            lambda:multi_timeframe_analysis(derive_timeframe_frames(frame,timeframe)),
+            {"status":"error","alignment":"unknown"})
+        scenarios=safe_call("historical_scenarios",lambda:historical_scenario_analysis(frame),
+            {"status":"error","scenarios":[]})
+        signals=safe_call("strategy_ensemble",lambda:generate_all_signals(frame,symbol),[])
+        routed=safe_call("strategy_ensemble",
+            lambda:route_signals(signals,regime.get("regime","unknown"),
+                                 volatility.get("volatility_regime","stable")),[])
+        selected=max(routed,key=lambda item:item.confidence) if routed else None
+
+        add_stage("strategy_ensemble","complete",
+                  f"{len(signals)} candidates; {len(routed)} passed regime router")
+        risk_stage=add_stage("risk_review","complete",
+                             "Hard broker limits remain authoritative.")
+        add_stage("market_regime",regime.get("status","unknown"),
+                  regime.get("regime","unknown"),regime)
+        add_stage("anomaly_detection",anomaly.get("status","unknown"),
+                  anomaly.get("detail",""),anomaly)
+        add_stage("correlation_analysis",correlations.get("status","unknown"),
+                  f"{len(correlations.get('pairs',[]))} pairs evaluated within this market scan",
+                  correlations)
+        add_stage("news_analysis",news.get("status","unknown"),
+                  f"{news.get('headline_count',0)} headlines screened",news)
+        add_stage("sentiment_analysis",sentiment.get("status","unknown"),
+                  sentiment.get("label","unknown"),sentiment)
+
+        if position:
+            supervision=safe_call("position_supervisor",
+                lambda:position_supervisor(position,frame,selected.__dict__ if selected else None),
+                {"status":"error","action":"hold","reason":"Position supervisor failed; position left unchanged.",
+                 "automatic_close":False})
+        else:
+            supervision={"status":"idle","action":"none","reason":"No open position for this symbol.",
+                         "automatic_close":False}
+        add_stage("position_supervisor",supervision.get("status","unknown"),
+                  supervision.get("reason",""),supervision)
+
+        liquidity=safe_call("liquidity",lambda:liquidity_proxy(frame),
+            {"status":"error","method":"unavailable"})
+        add_stage("liquidity",liquidity.get("status","unknown"),
+                  liquidity.get("method",""),liquidity)
+        add_stage("volatility_forecast",volatility.get("status","unknown"),
+                  volatility.get("volatility_regime","unknown"),volatility)
+
+        order_flow=safe_call("order_flow",lambda:order_flow_analysis(order_book),
+            {"status":"error","note":"Order-flow analysis failed."})
+        add_stage("order_flow",order_flow.get("status","unknown"),
+                  order_flow.get("note",order_flow.get("detail","")),order_flow)
+
+        macro=safe_call("macro_economics",
+            lambda:dict(macro_context or {"status":"pending","indicators":[]}),
+            {"status":"error","indicators":[],"errors":["Macro context unavailable."]})
+        if not isinstance(macro,dict):
+            agent_errors.setdefault("macro_economics","Macro context did not return an object.")
+            macro={"status":"error","indicators":[],"errors":["Macro context did not return an object."]}
+        macro["risk_headlines"]=news.get("risk_headlines",[])
+        macro["news_status"]=news.get("status","unavailable")
+        macro["detail"]=f"{len(macro.get('indicators',[]))} public US macro indicators · {macro.get('status','unavailable')} · RSS risk headlines {len(macro['risk_headlines'])}"
+        add_stage("macro_economics",macro.get("status","unavailable"),macro["detail"],macro)
+
+        add_stage("multi_timeframe",multi.get("status","unknown"),
+                  multi.get("alignment","unknown"),multi)
+        predictive=safe_call("predictive_model",lambda:predictive_direction_model(frame),
+            {"status":"error","model_direction":"unknown"})
+        add_stage("predictive_model",predictive.get("status","unknown"),
+                  predictive.get("model_direction","unknown"),predictive)
+        patterns=safe_call("pattern_recognition",lambda:pattern_recognition(frame),
+            {"status":"error","patterns":[]})
+        add_stage("pattern_recognition",patterns.get("status","unknown"),
+                  ", ".join(patterns.get("patterns",[])) or "No named pattern detected",patterns)
+
+        allocation=safe_call("portfolio_allocation",
+            lambda:portfolio_allocation(market_frames or {symbol:frame}),
+            {"status":"error","weights":{},"reason":"Portfolio allocation failed."})
+        budget=safe_call("portfolio_allocation",
+            lambda:dynamic_risk_budget(market_frames or {symbol:frame},symbol,open_positions),
+            {"status":"error","risk_scale":0.0,"reason":"Portfolio risk budget failed."})
+        if "portfolio_allocation" in agent_errors:
+            budget["risk_scale"]=0.0
+            budget["status"]="error"
+            budget["reason"]=agent_errors["portfolio_allocation"]
+        allocation_result={**allocation,"risk_budget":budget}
+        add_stage("portfolio_allocation",budget.get("status","unknown"),
+                  budget.get("method",budget.get("reason","")),allocation_result)
+
+        execution=safe_call("execution_quality",
+            lambda:execution_quality(fee_rate,spread_bps,slippage_bps),
+            {"status":"error","estimated_round_trip_cost_bps":None})
+        execution_detail=(f"Estimated round-trip cost {execution.get('estimated_round_trip_cost_bps')} bps"
+                          if execution.get("estimated_round_trip_cost_bps") is not None
+                          else "Execution cost estimate unavailable.")
+        add_stage("execution_quality",execution.get("status","unknown"),execution_detail,execution)
+
+        review=safe_call("trade_review",lambda:trade_review((trade_history or [])[-100:]),
+            {"status":"error","closed_trades":0})
+        add_stage("trade_review",review.get("status","unknown"),
+                  f"{review.get('closed_trades',0)} closed trades in sample",review)
+
+        black_swan=safe_call("black_swan",lambda:black_swan_risk(anomaly,news),
+            {"status":"error","level":"elevated","detail":"Black Swan monitor failed; new entries blocked."})
+        add_stage("black_swan",black_swan.get("status","unknown"),
+                  black_swan.get("level","unknown"),black_swan)
+
+        risk=safe_call("risk_review",
+            lambda:risk_throttle(volatility,anomaly,black_swan,trade_history),
+            {"status":"error","risk_multiplier":0.0,"reason":"Risk throttle failed; new entries blocked."})
+        if "risk_review" in agent_errors:
+            risk_stage.update({"status":"error","detail":agent_errors["risk_review"],
+                               "result":{"error":agent_errors["risk_review"]}})
+        else:
+            risk_stage["detail"]="Hard broker limits plus volatility/event risk throttle: "+risk.get("reason","")
+            risk_stage["result"]=risk
+
+        stages.append({"agent":"ai_decision_support","status":"configured_on_demand",
+                       "detail":"Gemini is called only when requested; no AI request is sent on every scan."})
+
+        gate_reasons=[]
+        if "strategy_ensemble" in agent_errors:
+            gate_reasons.append("Strategy ensemble failed; new entries blocked.")
+        if "market_regime" in agent_errors:
+            gate_reasons.append("Market regime unavailable; new entries blocked.")
+        if anomaly.get("anomaly"):
+            gate_reasons.append("Abnormal return/volume detected; new entries blocked.")
+        if black_swan.get("level")=="elevated":
+            gate_reasons.append("Combined price anomaly and event-risk headline; new entries blocked.")
+        if "news_analysis" in agent_errors:
+            gate_reasons.append("News risk analysis unavailable; new entries blocked.")
+        if "volatility_forecast" in agent_errors:
+            gate_reasons.append("Volatility forecast unavailable; new entries blocked.")
+        if "liquidity" in agent_errors:
+            gate_reasons.append("Liquidity estimate unavailable; new entries blocked.")
+        if "multi_timeframe" in agent_errors:
+            gate_reasons.append("Multi-timeframe confirmation unavailable; new entries blocked.")
+        if "execution_quality" in agent_errors:
+            gate_reasons.append("Execution cost estimate unavailable; new entries blocked.")
+        if risk.get("risk_multiplier",0)<=0:
+            gate_reasons.append(risk.get("reason","Risk throttle blocked this entry."))
+        if budget.get("risk_scale",0)<=0:
+            gate_reasons.append(budget.get("reason","Portfolio risk budget unavailable; new entries blocked."))
+        held=set((open_positions or {}).keys())-{symbol}
+        if "correlation_analysis" in agent_errors and held:
+            gate_reasons.append("Correlation analysis unavailable while other positions are open; new entries blocked.")
+        else:
             for pair in correlations.get("high_correlation_pairs",[]):
-                other=pair["b"] if pair["a"]==symbol else pair["a"] if pair["b"]==symbol else None
-                if other in held:gate_reasons.append(f"High correlation ({pair['correlation']}) with existing position {other}.")
-            return {"symbol":symbol,"signals":[s.__dict__ for s in signals],
-                "routed_signals":[s.__dict__ for s in routed],
-                "selected_signal":selected.__dict__ if selected else None,"pipeline":stages,
-                "risk_multiplier":round(max(0.0,min(1.0,risk.get("risk_multiplier",1.0)*budget.get("risk_scale",0.0))),4),
-                "specialist_gate":{"allowed":not gate_reasons,"reasons":gate_reasons,
-                    "detail":"Specialist safety gate passed." if not gate_reasons else "Specialist safety gate blocked this entry."},
-                "specialists":{"market_regime":regime,"anomaly_detection":anomaly,
-                    "correlation_analysis":correlations,"news_analysis":news,"sentiment_analysis":sentiment,
-                    "position_supervisor":supervision,"liquidity":liquidity,"volatility_forecast":volatility,
-                    "order_flow":order_flow,"macro_economics":macro,"multi_timeframe":multi,
-                    "historical_scenarios":scenarios,"pattern_recognition":patterns,
-                    "portfolio_allocation":allocation_result,"execution_quality":execution,
-                    "trade_review":review,"black_swan":black_swan,"risk_throttle":risk}}
-        except Exception as exc:
-            stages.append({"agent":"strategy_ensemble","status":"error","detail":str(exc)})
-            return {"symbol":symbol,"signals":[],"routed_signals":[],"selected_signal":None,
-                    "pipeline":stages,"error":str(exc),"risk_multiplier":0.0}
+                if not isinstance(pair,dict):
+                    continue
+                other=pair.get("b") if pair.get("a")==symbol else pair.get("a") if pair.get("b")==symbol else None
+                if other in held:
+                    gate_reasons.append(f"High correlation ({pair.get('correlation')}) with existing position {other}.")
+        multiplier=max(0.0,min(1.0,risk.get("risk_multiplier",0.0)*budget.get("risk_scale",0.0)))
+        if gate_reasons:
+            multiplier=0.0
+        return {"symbol":symbol,"signals":[item.__dict__ for item in signals],
+            "routed_signals":[item.__dict__ for item in routed],
+            "selected_signal":selected.__dict__ if selected else None,"pipeline":stages,
+            "risk_multiplier":round(multiplier,4),
+            "agent_errors":agent_errors,
+            "specialist_gate":{"allowed":not gate_reasons,"reasons":gate_reasons,
+                "detail":"Specialist safety gate passed." if not gate_reasons else "Specialist safety gate blocked this entry."},
+            "specialists":{"market_regime":regime,"anomaly_detection":anomaly,
+                "correlation_analysis":correlations,"news_analysis":news,"sentiment_analysis":sentiment,
+                "position_supervisor":supervision,"liquidity":liquidity,"volatility_forecast":volatility,
+                "order_flow":order_flow,"macro_economics":macro,"multi_timeframe":multi,
+                "historical_scenarios":scenarios,"predictive_model":predictive,
+                "pattern_recognition":patterns,"portfolio_allocation":allocation_result,
+                "execution_quality":execution,"trade_review":review,"black_swan":black_swan,
+                "risk_throttle":risk}}
+
 
 async def gemini_decision_support(signals,context,model,api_keys=()):
     """One bounded Gemini second-opinion call. It never authorizes or executes orders."""
