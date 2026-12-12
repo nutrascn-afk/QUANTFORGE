@@ -79,6 +79,14 @@ def test_automatic_ai_review_runs_three_perspectives_and_persists_consensus(monk
         "successful_independent_providers": 1,
     }
     stored = []
+    captured_context = []
+    monkeypatch.setattr(main, "latest_research", {"BTC/USD": {
+        "market": "crypto", "timeframe": "1h", "data_as_of": "2026-12-12T22:00:00+00:00",
+        "data_provider": "test-provider", "data_age_seconds": 5,
+        "portfolio_budget": {"status": "complete"}, "gate": {"allowed": True},
+        "agent_errors": {}, "specialists": {"predictive_model": {"status": "complete", "probability_up": 0.61},
+            "market_regime": {"status": "complete", "regime": "bullish"}},
+    }})
     monkeypatch.setattr(main, "settings", SimpleNamespace(
         gemini_api_keys=("gemini-key",), gemini_model="test-model",
         groq_api_key="groq-key", groq_model="test-groq",
@@ -87,6 +95,7 @@ def test_automatic_ai_review_runs_three_perspectives_and_persists_consensus(monk
     monkeypatch.setattr(main, "_automatic_ai_review_due", lambda: True)
 
     async def fake_gemini(*args):
+        captured_context.append(args[1])
         return gemini
 
     async def fake_independent(*args):
@@ -100,7 +109,7 @@ def test_automatic_ai_review_runs_three_perspectives_and_persists_consensus(monk
     monkeypatch.setattr(main.store, "log", lambda kind, payload: stored.append((kind, payload)))
 
     result = asyncio.run(main.run_automatic_ai_review({
-        "candidate_signals": [{"symbol": "BTC/USD", "side": "long"}],
+        "candidate_signals": [{"symbol": "BTC/USD", "side": "long", "data_as_of": "2026-12-12T22:00:00+00:00"}],
         "timeframe": "1h",
         "markets": [{"market": "crypto"}],
     }))
@@ -108,6 +117,8 @@ def test_automatic_ai_review_runs_three_perspectives_and_persists_consensus(monk
     assert result["status"] == "completed"
     assert result["committee_consensus"] == "review_only"
     assert result["review_coverage"] == "complete"
+    assert captured_context[0]["evidence_coverage"] == 1.0
+    assert captured_context[0]["candidate_evidence"][0]["specialists"]["predictive_model"]["probability_up"] == 0.61
     assert stored[-1][0] == "ai_auto_committee_review"
     payload = stored[-1][1]
     assert payload["committee_consensus"]["provider_count"] == 2
