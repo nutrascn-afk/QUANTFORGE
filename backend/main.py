@@ -1500,6 +1500,8 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
    closed=None
    selected=analysis["selected_signal"]
    item={**analysis,"status":("error" if analysis.get("error") else "degraded" if analysis.get("agent_errors") else "ok"),
+       "data_as_of":data_as_of.isoformat(),"data_age_seconds":freshness["age_seconds"],
+       "max_age_seconds":freshness["max_age_seconds"],
        "data_provider":frame.attrs.get("provider","unknown"),"closed_position":None}
    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
    with broker_lock:
