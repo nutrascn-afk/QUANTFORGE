@@ -139,6 +139,7 @@ class Store:
             ).fetchall()
         requests=0
         tokens=0
+        latest_limits={}
         for row in rows:
             try:
                 payload=json.loads(row["payload"])
@@ -148,6 +149,8 @@ class Store:
                 value=(payload.get("usage") or {}).get("total_tokens")
                 if isinstance(value,(int,float)) and value>0:
                     tokens+=int(value)
+                if payload.get("rate_limits"):
+                    latest_limits=payload["rate_limits"]
             except (TypeError,ValueError):
                 continue
-        return {"requests":requests,"tokens":tokens}
+        return {"requests":requests,"tokens":tokens,"provider_reported_limits":latest_limits}
