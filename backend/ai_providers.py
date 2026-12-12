@@ -95,11 +95,17 @@ async def _review(provider: str, endpoint: str, api_key: str, model: str,
             if isinstance(daily, dict):
                 try:
                     limit = int(daily.get("limit") or daily.get("daily_limit"))
-                    remaining = int(daily.get("remaining"))
+                    if daily.get("remaining") is not None:
+                        remaining = int(daily.get("remaining"))
+                    elif daily.get("used") is not None:
+                        remaining = max(0, limit - int(daily.get("used")))
                 except (TypeError, ValueError):
                     limit = remaining = None
-            if limit is None and isinstance(account.get("is_free_tier"), bool):
-                limit = 50 if account["is_free_tier"] else 1000
+            # If OpenRouter does not expose the live counter, use the conservative
+            # 50-request free-model ceiling rather than guessing a higher paid-credit tier.
+            if limit is None:
+                limit = 50
+            if remaining is None:
                 used = 0
                 if _quota_manager:
                     used = int(_quota_manager.status()["providers"]["openrouter"]["requests_today"])
