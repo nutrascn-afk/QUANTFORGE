@@ -32,6 +32,10 @@ def test_predictive_forecast_has_purged_chronology_uncertainty_and_invalidation(
     assert result["forecast_price_interval"]["q10"] <= result["forecast_price_interval"]["q90"]
     assert result["forecast_price_reference"] > 0
     assert result["invalidation"]["price"] > 0
+    if result["invalidation"]["side"] == "below":
+        assert result["invalidation"]["price"] < result["forecast_price_reference"]
+    else:
+        assert result["invalidation"]["price"] > result["forecast_price_reference"]
     assert result["uncertainty"]["label"] in {"contained", "moderate", "high"}
     assert result["forecast_quality"] in {"supported_oos", "experimental_only"}
     assert result["technical_context"]["breakout_20"] in {"up", "down", "none"}
