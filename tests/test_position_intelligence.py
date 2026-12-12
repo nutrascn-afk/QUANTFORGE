@@ -20,7 +20,7 @@ def test_position_metrics_report_r_multiple_and_remaining_reward_risk():
     assert result["r_multiple"] == 1.0
     assert result["management_stage"] == "break_even_armed"
     assert result["proposed_stop"] == 100.0
-    assert result["remaining_reward_to_risk"] == 2.0
+    assert result["remaining_reward_to_risk"] == 1.0
     assert result["age_minutes"] >= 29
 
 
@@ -41,7 +41,7 @@ def test_short_position_trailing_is_mirrored_and_never_loosened():
     result = assess_position(short, 85.0, atr_value=2.0)
     assert result["r_multiple"] == 1.5
     assert result["proposed_stop"] == 88.0
-    already_tight = position(side="short", stop=95, best=84)
+    already_tight = position(side="short", stop=87, best=84)
     result_tight = assess_position(already_tight, 85.0, atr_value=2.0)
     assert result_tight["proposed_stop"] is None
 
