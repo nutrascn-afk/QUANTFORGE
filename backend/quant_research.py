@@ -30,21 +30,74 @@ def volatility_forecast(frame, horizon=5):
             "recent_to_baseline_ratio":round(ratio,3),
             "note":"Historical volatility estimate; not a guaranteed forward forecast."}
 
-def liquidity_proxy(frame):
+def _order_book_metrics(order_book, depth_levels=10):
+    """Validate a two-sided public book and derive spread, depth and imbalance."""
+    if not isinstance(order_book, dict):
+        return None
+    try:
+        def levels(rows):
+            valid=[]
+            for row in (rows or [])[:max(1, int(depth_levels))]:
+                if not isinstance(row, (list, tuple)) or len(row)<2:
+                    continue
+                price=float(row[0]);quantity=float(row[1])
+                if math.isfinite(price) and math.isfinite(quantity) and price>0 and quantity>0:
+                    valid.append((price,quantity))
+            return valid
+        bids=sorted(levels(order_book.get("bids")), key=lambda item:item[0], reverse=True)
+        asks=sorted(levels(order_book.get("asks")), key=lambda item:item[0])
+        if not bids or not asks:
+            return {"invalid":True,"reason":"Order book is missing a valid bid or ask side."}
+        bid,ask=bids[0][0],asks[0][0]
+        if bid<=0 or ask<=bid:
+            return {"invalid":True,"reason":"Order book has crossed or invalid best prices."}
+        mid=(bid+ask)/2
+        bid_depth=sum(price*qty for price,qty in bids)
+        ask_depth=sum(price*qty for price,qty in asks)
+        total=bid_depth+ask_depth
+        within=lambda price: abs(price-mid)/mid*10000<=50
+        bid_depth_50=sum(price*qty for price,qty in bids if within(price))
+        ask_depth_50=sum(price*qty for price,qty in asks if within(price))
+        return {
+            "best_bid":bid,"best_ask":ask,"mid_price":mid,
+            "spread_bps":(ask-bid)/mid*10000,
+            "bid_depth_quote":bid_depth,"ask_depth_quote":ask_depth,
+            "depth_imbalance":(bid_depth-ask_depth)/total if total>0 else 0.0,
+            "bid_depth_50bps_quote":bid_depth_50,
+            "ask_depth_50bps_quote":ask_depth_50,
+            "depth_levels_per_side":min(len(bids),len(asks)),
+        }
+    except (TypeError, ValueError, OverflowError, IndexError):
+        return {"invalid":True,"reason":"Order book contains malformed numeric levels."}
+
+
+def liquidity_proxy(frame, order_book=None):
     data=frame.iloc[:-1] if frame is not None and len(frame)>1 else frame
     close=pd.to_numeric(data["close"],errors="coerce")
     volume=pd.to_numeric(data["volume"],errors="coerce").fillna(0)
     dollar_volume=(close*volume).dropna()
     dollar_volume=dollar_volume[dollar_volume.map(math.isfinite)]
     if len(dollar_volume)<20:
-        return {"status":"insufficient_data","method":"OHLCV proxy"}
+        return {"status":"insufficient_data","method":"OHLCV turnover and optional order-book depth"}
     recent=dollar_volume.tail(20);baseline=dollar_volume.tail(60)
     median=_num(recent.median());ratio=median/max(_num(baseline.median()),1e-12)
     zero_share=float((volume.tail(20)<=0).mean())
-    return {"status":"proxy_only","median_dollar_volume":round(median,2),
-            "recent_vs_60bar_ratio":round(ratio,3),"zero_volume_share":round(zero_share,3),
-            "method":"Close × reported volume; does not measure order-book depth or executable liquidity.",
-            "warning":"Not a live bid/ask or market-depth measurement."}
+    book=_order_book_metrics(order_book)
+    base={"median_dollar_volume":round(median,2),
+          "recent_vs_60bar_ratio":round(ratio,3),"zero_volume_share":round(zero_share,3)}
+    if book and book.get("invalid"):
+        return {"status":"invalid_data",**base,"detail":book["reason"],
+                "method":"Validated public order-book snapshot plus OHLCV turnover"}
+    if book:
+        return {"status":"complete",**base,
+            **{key:round(value,8 if key in {"best_bid","best_ask","mid_price"} else
+                            6 if key=="depth_imbalance" else 3 if key=="spread_bps" else 2)
+               for key,value in book.items()},
+            "method":"Live public top-of-book spread and multi-level quote depth plus reported OHLCV turnover.",
+            "warning":"A point-in-time public book can change immediately; depth is not a guaranteed fill."}
+    return {"status":"proxy_only",**base,
+            "method":"Close × reported volume; no order-book depth was supplied.",
+            "warning":"OHLCV turnover is a liquidity proxy, not executable market depth."}
 
 def pattern_recognition(frame):
     if frame is None or len(frame)<4:return {"status":"insufficient_data","patterns":[]}
@@ -63,13 +116,41 @@ def pattern_recognition(frame):
     return {"status":"complete","patterns":patterns,"candle_body_to_range":round(body/span,3),
             "note":"Descriptive pattern candidates, not standalone trade signals."}
 
-def execution_quality(fee_rate,spread_bps,slippage_bps):
+def execution_quality(fee_rate,spread_bps,slippage_bps,order_book=None,trade_history=None):
     fee_bps=max(0.0,_num(fee_rate))*10000
-    spread=max(0.0,_num(spread_bps));slippage=max(0.0,_num(slippage_bps))
-    return {"status":"estimated","fee_bps_per_side":round(fee_bps,3),
-            "spread_bps_per_side":round(spread,3),"slippage_bps_per_side":round(slippage,3),
+    configured_spread=max(0.0,_num(spread_bps))
+    slippage=max(0.0,_num(slippage_bps))
+    book=_order_book_metrics(order_book)
+    if book and book.get("invalid"):
+        return {"status":"invalid_data","detail":book["reason"]}
+    observed_spread=book.get("spread_bps") if book else None
+    spread=max(0.0,_num(observed_spread,configured_spread))
+    paper_fees=[]
+    for trade in (trade_history or [])[-100:]:
+        if not isinstance(trade,dict):
+            continue
+        quantity=_num(trade.get("quantity"))
+        entry=_num(trade.get("entry"))
+        exit_price=_num(trade.get("exit"))
+        fees=_num(trade.get("fees"),float("nan"))
+        notional=(entry+exit_price)*quantity/2
+        if quantity>0 and notional>0 and math.isfinite(fees) and fees>=0:
+            paper_fees.append(fees/notional*10000)
+    result={"status":"complete" if book else "estimated",
+            "fee_bps_per_side":round(fee_bps,3),
+            "spread_bps_per_side":round(spread,3),
+            "spread_source":"observed_public_order_book" if book else "configured_assumption",
+            "slippage_bps_per_side":round(slippage,3),
+            "slippage_source":"configured_paper_model_assumption",
             "estimated_round_trip_cost_bps":round(2*(fee_bps+spread+slippage),3),
-            "note":"Configured cost assumptions only; no order-book or fill data is available."}
+            "paper_closed_trade_observations":len(paper_fees),
+            "median_observed_paper_fee_bps":round(float(pd.Series(paper_fees).median()),3) if paper_fees else None,
+            "note":"Observed top-of-book spread when supplied; commissions are audited from closed paper trades. Slippage remains a configured paper-model assumption, not a live fill measurement."}
+    if book:
+        result.update({key:round(value,8 if key in {"best_bid","best_ask","mid_price"} else
+                                      6 if key=="depth_imbalance" else 3 if key=="spread_bps" else 2)
+                       for key,value in book.items()})
+    return result
 
 def black_swan_risk(anomaly,news):
     anomaly_flag=bool((anomaly or {}).get("anomaly"));headlines=(news or {}).get("risk_headlines",[])

@@ -132,3 +132,57 @@ def test_critical_specialist_exception_is_isolated_and_fails_closed(monkeypatch)
     names = {stage["agent"] for stage in result["pipeline"]}
     assert "black_swan" in names
     assert "trade_review" in names
+
+
+def test_order_book_depth_drives_liquidity_and_execution_quality():
+    frame = _synthetic_agent_frame()
+    book = {
+        "bids": [[100.0, 3.0], [99.9, 4.0], [99.8, 5.0]],
+        "asks": [[100.1, 2.0], [100.2, 4.0], [100.3, 5.0]],
+    }
+    result = AgentPipeline().run(
+        frame, "BTC/USD", market_frames={"BTC/USD": frame},
+        news_items=[], order_book=book, trade_history=[],
+    )
+    by_name = {stage["agent"]: stage for stage in result["pipeline"]}
+    liquidity = by_name["liquidity"]["result"]
+    execution = by_name["execution_quality"]["result"]
+    assert by_name["liquidity"]["status"] == "complete"
+    assert by_name["execution_quality"]["status"] == "complete"
+    assert liquidity["spread_bps"] > 0
+    assert liquidity["bid_depth_50bps_quote"] > 0
+    assert liquidity["ask_depth_50bps_quote"] > 0
+    assert execution["spread_source"] == "observed_public_order_book"
+    assert execution["slippage_source"] == "configured_paper_model_assumption"
+    assert by_name["order_flow"]["status"] == "complete"
+
+
+def test_invalid_order_book_blocks_new_entries():
+    frame = _synthetic_agent_frame()
+    crossed_book = {
+        "bids": [[100.2, 3.0], [100.1, 4.0]],
+        "asks": [[100.1, 2.0], [100.3, 5.0]],
+    }
+    result = AgentPipeline().run(
+        frame, "BTC/USD", market_frames={"BTC/USD": frame},
+        news_items=[], order_book=crossed_book,
+    )
+    by_name = {stage["agent"]: stage for stage in result["pipeline"]}
+    assert by_name["liquidity"]["status"] == "invalid_data"
+    assert by_name["execution_quality"]["status"] == "invalid_data"
+    assert by_name["order_flow"]["status"] == "invalid_data"
+    assert result["specialist_gate"]["allowed"] is False
+    assert result["risk_multiplier"] == 0
+
+
+def test_execution_quality_audits_closed_paper_trade_fees():
+    from backend.quant_research import execution_quality
+    trades = [
+        {"quantity": 2, "entry": 100.1, "exit": 101.2, "fees": 0.402},
+        {"quantity": 1, "entry": 50.1, "exit": 49.8, "fees": 0.1998},
+    ]
+    result = execution_quality(0.001, 2, 3, trade_history=trades)
+    assert result["status"] == "estimated"
+    assert result["paper_closed_trade_observations"] == 2
+    assert result["median_observed_paper_fee_bps"] is not None
+    assert result["spread_source"] == "configured_assumption"

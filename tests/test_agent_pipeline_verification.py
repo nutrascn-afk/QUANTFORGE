@@ -39,7 +39,7 @@ def test_all_twenty_core_agents_execute_and_report_a_stage(monkeypatch):
     monkeypatch.setattr(agents, "route_signals", lambda signals, regime, volatility: [])
     monkeypatch.setattr(agents, "rank_strategy_candidates", lambda *args: ([], {"status": "complete", "ranked_candidates": []}))
     monkeypatch.setattr(agents, "position_supervisor", lambda *args: {"status": "complete", "action": "hold", "reason": "reviewed"})
-    monkeypatch.setattr(agents, "liquidity_proxy", lambda frame: {"status": "proxy_only", "method": "ohlcv_proxy"})
+    monkeypatch.setattr(agents, "liquidity_proxy", lambda frame, order_book=None: {"status": "proxy_only", "method": "ohlcv_proxy"})
     monkeypatch.setattr(agents, "order_flow_analysis", lambda book: {"status": "unavailable", "note": "No order book supplied"})
     monkeypatch.setattr(agents, "predictive_direction_model", lambda frame: {"status": "complete", "model_direction": "neutral"})
     monkeypatch.setattr(agents, "pattern_recognition", lambda frame: {"status": "complete", "patterns": []})

@@ -98,7 +98,7 @@ class AgentPipeline:
         add_stage("position_supervisor",supervision.get("status","unknown"),
                   supervision.get("reason",""),supervision)
 
-        liquidity=safe_call("liquidity",lambda:liquidity_proxy(frame),
+        liquidity=safe_call("liquidity",lambda:liquidity_proxy(frame,order_book),
             {"status":"error","method":"unavailable"})
         add_stage("liquidity",liquidity.get("status","unknown"),
                   liquidity.get("method",""),liquidity)
@@ -147,7 +147,7 @@ class AgentPipeline:
                   budget.get("method",budget.get("reason","")),allocation_result)
 
         execution=safe_call("execution_quality",
-            lambda:execution_quality(fee_rate,spread_bps,slippage_bps),
+            lambda:execution_quality(fee_rate,spread_bps,slippage_bps,order_book,trade_history),
             {"status":"error","estimated_round_trip_cost_bps":None})
         execution_detail=(f"Estimated round-trip cost {execution.get('estimated_round_trip_cost_bps')} bps"
                           if execution.get("estimated_round_trip_cost_bps") is not None
@@ -190,12 +190,14 @@ class AgentPipeline:
             gate_reasons.append("News risk analysis unavailable; new entries blocked.")
         if "volatility_forecast" in agent_errors:
             gate_reasons.append("Volatility forecast unavailable; new entries blocked.")
-        if "liquidity" in agent_errors:
-            gate_reasons.append("Liquidity estimate unavailable; new entries blocked.")
+        if "liquidity" in agent_errors or liquidity.get("status")=="invalid_data":
+            gate_reasons.append("Liquidity input invalid; new entries blocked.")
         if "multi_timeframe" in agent_errors:
             gate_reasons.append("Multi-timeframe confirmation unavailable; new entries blocked.")
-        if "execution_quality" in agent_errors:
-            gate_reasons.append("Execution cost estimate unavailable; new entries blocked.")
+        if "execution_quality" in agent_errors or execution.get("status")=="invalid_data":
+            gate_reasons.append("Execution-quality input invalid; new entries blocked.")
+        if order_flow.get("status")=="invalid_data":
+            gate_reasons.append("Order-book validation failed; new entries blocked.")
         if risk.get("risk_multiplier",0)<=0:
             gate_reasons.append(risk.get("reason","Risk throttle blocked this entry."))
         if budget.get("risk_scale",0)<=0:
