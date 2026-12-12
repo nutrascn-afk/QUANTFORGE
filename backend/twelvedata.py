@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 import pandas as pd
 import httpx
 
@@ -53,19 +54,40 @@ def fetch_candles(symbol: str, timeframe: str, limit: int, api_key: str, timeout
         raise ValueError(f"Twelve Data does not support timeframe {timeframe}.")
     if not api_key or not api_key.strip():
         raise ValueError("TWELVE_DATA_API_KEY is not configured.")
-    response = httpx.get(
-        "https://api.twelvedata.com/time_series",
-        params={
-            "symbol": symbol,
-            "interval": INTERVALS[timeframe],
-            "outputsize": min(max(int(limit), 60), 5000),
-            "timezone": "UTC",
-            "apikey": api_key.strip(),
-        },
-        timeout=timeout,
-        follow_redirects=True,
-        headers={"User-Agent": "QUANTFORGE/1.0 read-only market data"},
-    )
+    params = {
+        "symbol": symbol,
+        "interval": INTERVALS[timeframe],
+        "outputsize": min(max(int(limit), 60), 5000),
+        "timezone": "UTC",
+        "apikey": api_key.strip(),
+    }
+    response = None
+    # Retry only transient transport/server/rate-limit failures. Authentication,
+    # invalid symbols and other client errors fail immediately to avoid quota waste.
+    for attempt in range(3):
+        try:
+            response = httpx.get(
+                "https://api.twelvedata.com/time_series", params=params,
+                timeout=timeout, follow_redirects=True,
+                headers={"User-Agent": "QUANTFORGE/1.0 read-only market data"},
+            )
+            if response.status_code == 429 or response.status_code >= 500:
+                if attempt < 2:
+                    retry_after = response.headers.get("Retry-After")
+                    try:
+                        delay = min(max(float(retry_after), 0.0), 4.0) if retry_after else 2 ** attempt
+                    except (TypeError, ValueError):
+                        delay = 2 ** attempt
+                    time.sleep(delay)
+                    continue
+            response.raise_for_status()
+            break
+        except (httpx.TimeoutException, httpx.NetworkError):
+            if attempt >= 2:
+                raise
+            time.sleep(2 ** attempt)
+    if response is None:
+        raise RuntimeError("Twelve Data request failed without a response.")
     response.raise_for_status()
     frame = parse_time_series(response.json())
     return frame.tail(limit)
