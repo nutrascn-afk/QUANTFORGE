@@ -42,6 +42,13 @@ class AIQuotaManager:
         self._cooldown_until: dict[str, datetime] = {}
 
     @staticmethod
+    def _reserve_fraction() -> float:
+        try:
+            return min(0.50, max(0.0, float(os.getenv("AI_QUOTA_RESERVE_FRACTION", "0.15"))))
+        except (TypeError, ValueError):
+            return 0.15
+
+    @staticmethod
     def _cap(provider: str, suffix: str) -> int:
         name = f"AI_{provider.upper()}_DAILY_{suffix}"
         try:
@@ -88,14 +95,26 @@ class AIQuotaManager:
                 retry_after = _duration_seconds(reported.get("retry_after_seconds")) or 60.0
                 if reported_age < retry_after:
                     raise AIQuotaExceeded(f"{provider} is in a persisted provider cooldown; retry in about {max(1, int(retry_after-reported_age))}s.")
-            if reported_age is not None and requests_left is not None and requests_left <= 0:
+            reserve_fraction = self._reserve_fraction()
+            try:
+                request_limit = int(reported.get("requests_limit")) if reported.get("requests_limit") is not None else None
+            except (TypeError, ValueError):
+                request_limit = None
+            try:
+                token_limit = int(reported.get("tokens_limit")) if reported.get("tokens_limit") is not None else None
+            except (TypeError, ValueError):
+                token_limit = None
+            request_buffer = max(1, int(request_limit * reserve_fraction)) if request_limit else 0
+            token_buffer = max(1, int(token_limit * reserve_fraction)) if token_limit else 0
+            if reported_age is not None and requests_left is not None:
                 reset = _duration_seconds(reported.get("requests_reset")) or 60.0
-                if reported_age < reset:
-                    raise AIQuotaExceeded(f"{provider} provider-reported request window is exhausted; reset in about {max(1, int(reset-reported_age))}s.")
-            if reported_age is not None and tokens_left is not None and tokens_left < max(0, int(max_tokens)):
+                if requests_left <= request_buffer and reported_age < reset:
+                    raise AIQuotaExceeded(f"{provider} provider request window reached its {reserve_fraction:.0%} safety reserve; reset in about {max(1, int(reset-reported_age))}s.")
+            if reported_age is not None and tokens_left is not None:
                 reset = _duration_seconds(reported.get("tokens_reset")) or 10.0
-                if reported_age < reset:
-                    raise AIQuotaExceeded(f"{provider} provider-reported token window has insufficient headroom; reset in about {max(1, int(reset-reported_age))}s.")
+                required = max(0, int(max_tokens)) + token_buffer
+                if tokens_left < required and reported_age < reset:
+                    raise AIQuotaExceeded(f"{provider} provider token window reached its {reserve_fraction:.0%} safety reserve; reset in about {max(1, int(reset-reported_age))}s.")
             key = (provider, now.date().isoformat())
             pending = self._reserved.get(key, 0)
             request_cap = self._cap(provider, "REQUESTS")
@@ -166,4 +185,5 @@ class AIQuotaManager:
             "timezone": "UTC",
             "providers": result,
             "policy": "Provider limits are authoritative. Zero internal caps means observe-only; no account quota is guessed.",
+            "reserve_fraction": self._reserve_fraction(),
         }

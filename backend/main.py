@@ -125,11 +125,11 @@ def record_agent_run(stage, item, market, timeframe, run_ts=None):
 
 
 def record_external_agent_run(agent_id, status, detail="", output=None, error=None,
-                              input_data=None, duration_ms=None):
-    """Record on-demand AI/provider runs using the same bounded telemetry schema."""
+                              input_data=None, duration_ms=None, run_ts=None):
+    """Record external AI/provider runs using the same bounded telemetry schema."""
     with research_lock:
         agent_last_runs[agent_id] = build_agent_record(
-            status=status, detail=detail, input_data=input_data,
+            status=status, detail=detail, input_data=input_data, run_ts=run_ts,
             output=output, error=error, duration_ms=duration_ms,
         )
 def restore_agent_telemetry():
@@ -162,22 +162,34 @@ def restore_agent_telemetry():
                                      payload.get("timeframe"), event.get("ts"))
                     if agent_id in agent_last_runs:
                         restored.add(agent_id)
-        elif kind == "ai_committee_review":
-            reviews = payload.get("reviews") or []
-            completed = sum(1 for item in reviews
-                            if isinstance(item, dict) and item.get("status") == "complete")
-            total = len(reviews) or 3
-            status = "complete" if completed == total else "partial" if completed else "error"
-            if "ai_decision_support" not in restored:
-                record_external_agent_run(
-                    "ai_decision_support", status,
-                    f"{completed}/{total} Gemini committee perspectives completed (restored).",
-                    {"completed": completed, "total": total},
-                    error="One or more Gemini perspectives failed." if completed < total else None,
-                    run_ts=event.get("ts"),
-                )
-                restored.add("ai_decision_support")
-            providers = payload.get("independent_reviews") or {}
+        elif kind in {"ai_committee_review", "ai_auto_committee_review"}:
+            if kind == "ai_auto_committee_review":
+                gemini = payload.get("gemini") or {}
+                gemini_status = gemini.get("status", "not_configured")
+                if "ai_decision_support" not in restored and gemini_status != "not_configured":
+                    record_external_agent_run(
+                        "ai_decision_support", gemini_status,
+                        "Automatic Gemini multi-market signal review (restored).",
+                        gemini.get("report"), error=gemini.get("error"),
+                        run_ts=event.get("ts"),
+                    )
+                    restored.add("ai_decision_support")
+            if kind == "ai_committee_review":
+                reviews = payload.get("reviews") or []
+                completed = sum(1 for item in reviews
+                                if isinstance(item, dict) and item.get("status") == "complete")
+                total = len(reviews) or 3
+                status = "complete" if completed == total else "partial" if completed else "error"
+                if "ai_decision_support" not in restored:
+                    record_external_agent_run(
+                        "ai_decision_support", status,
+                        f"{completed}/{total} Gemini committee perspectives completed (restored).",
+                        {"completed": completed, "total": total},
+                        error="One or more Gemini perspectives failed." if completed < total else None,
+                        run_ts=event.get("ts"),
+                    )
+                    restored.add("ai_decision_support")
+            providers = payload.get("independent_reviews") or payload.get("providers") or {}
             for key, agent_id in (("groq", "ai_groq_reviewer"),
                                   ("openrouter", "ai_openrouter_reviewer")):
                 provider = providers.get(key) or {}
@@ -421,10 +433,26 @@ def scan_all_markets():
     """Run one complete paper scan across all six market categories."""
     timeframe=settings.scan_timeframe
     market_summaries=[]
+    candidate_signals=[]
     for market,symbols in automatic_scan_universe().items():
         try:
             result=scan(symbols,market,timeframe)
             rows=result.get("results",[])
+            for row in rows:
+                signal=row.get("selected_signal")
+                gate=row.get("specialist_gate") or {}
+                try:
+                    risk_multiplier=float(row.get("risk_multiplier") or 0)
+                except (TypeError,ValueError):
+                    risk_multiplier=0
+                if (row.get("status")=="ok" and isinstance(signal,dict) and signal
+                        and gate.get("allowed",True) and risk_multiplier>0):
+                    candidate_signals.append({
+                        **signal,"market":market,"timeframe":timeframe,
+                        "risk_multiplier":risk_multiplier,
+                        "data_as_of":row.get("data_as_of"),
+                        "symbol":row.get("symbol") or signal.get("symbol"),
+                    })
             market_summaries.append({
                 "market":market,
                 "requested":len(symbols),
@@ -439,9 +467,21 @@ def scan_all_markets():
                 "error":str(exc),
             })
             store.log("auto_scan_market_error",{"market":market,"error":str(exc)})
+    def signal_rank(item):
+        for key in ("confidence","score","router_score"):
+            try:
+                value=float(item.get(key))
+                if math.isfinite(value):
+                    return value
+            except (TypeError,ValueError):
+                continue
+        return 0.0
+    candidate_signals=sorted(candidate_signals,key=signal_rank,reverse=True)[:3]
     summary={
         "timeframe":timeframe,
         "markets":market_summaries,
+        "candidate_signals":candidate_signals,
+        "candidate_signal_count":len(candidate_signals),
         "total_requested":sum(item["requested"] for item in market_summaries),
         "total_scanned":sum(item["scanned"] for item in market_summaries),
         "total_errors":sum(item["errors"] for item in market_summaries),
@@ -452,6 +492,71 @@ def scan_all_markets():
     global last_auto_scan_cycle
     last_auto_scan_cycle={"ts":datetime.now(timezone.utc).isoformat(),**summary}
     return last_auto_scan_cycle
+
+def _automatic_ai_review_due(now=None):
+    interval=max(900,min(86400,int(os.getenv("AI_AUTO_REVIEW_INTERVAL_SECONDS","1800"))))
+    for event in store.recent(200):
+        if event.get("kind")!="ai_auto_committee_review":
+            continue
+        try:
+            last=datetime.fromisoformat(str(event.get("ts")).replace("Z","+00:00"))
+            if last.tzinfo is None:
+                last=last.replace(tzinfo=timezone.utc)
+            return ((now or datetime.now(timezone.utc))-last).total_seconds() >= interval
+        except (TypeError,ValueError):
+            return True
+    return True
+
+
+async def run_automatic_ai_review(cycle):
+    """Run bounded, advisory-only reviews on fresh, risk-approved scan candidates."""
+    if os.getenv("AI_AUTO_REVIEW_ENABLED","true").lower() not in {"1","true","yes","on"}:
+        return {"status":"disabled"}
+    signals=cycle.get("candidate_signals") or []
+    if not signals:
+        return {"status":"skipped","reason":"no_risk_approved_candidate_signals"}
+    if not _automatic_ai_review_due():
+        return {"status":"skipped","reason":"review_interval_not_reached"}
+    if not settings.gemini_api_keys and not settings.groq_api_key.strip() and not settings.openrouter_api_key.strip():
+        return {"status":"skipped","reason":"no_external_ai_provider_configured"}
+    context={
+        "trigger":"automatic_six_market_scan",
+        "scan_timeframe":cycle.get("timeframe"),
+        "markets":cycle.get("markets"),
+        "candidate_count":len(signals),
+        "policy":"Advisory only. Never authorizes an order or changes risk controls.",
+    }
+    result={"trigger":"automatic_six_market_scan","signals_count":len(signals),
+            "gemini":{"status":"not_configured"},"providers":{}}
+    if settings.gemini_api_keys:
+        try:
+            gemini=await gemini_decision_support(signals,context,settings.gemini_model,settings.gemini_api_keys)
+            result["gemini"]={"status":"complete","model":settings.gemini_model,"report":gemini}
+            record_external_agent_run("ai_decision_support","complete",
+                "Automatic Gemini review of risk-approved multi-market candidates.",
+                gemini,input_data={"signal_count":len(signals)})
+        except Exception as exc:
+            result["gemini"]={"status":"error","error":type(exc).__name__}
+            record_external_agent_run("ai_decision_support","error",
+                "Automatic Gemini review failed.",error=type(exc).__name__,
+                input_data={"signal_count":len(signals)})
+    independent=await run_independent_reviews(
+        signals,context,settings.groq_api_key,settings.groq_model,
+        settings.openrouter_api_key,settings.openrouter_model)
+    result["providers"]=independent["providers"]
+    result["successful_independent_providers"]=independent["successful_independent_providers"]
+    for key,agent_id in (("groq","ai_groq_reviewer"),("openrouter","ai_openrouter_reviewer")):
+        provider=result["providers"].get(key) or {}
+        if provider.get("status")!="not_configured":
+            record_external_agent_run(agent_id,provider.get("status","unknown"),
+                f"Automatic {key.title()} review: {provider.get('status','unknown')}.",
+                provider,error=provider.get("error"),
+                input_data={"signal_count":len(signals)},
+                duration_ms=provider.get("latency_ms"))
+    store.log("ai_auto_committee_review",result)
+    return {"status":"completed","gemini_status":result["gemini"]["status"],
+            "providers":{key:value.get("status") for key,value in result["providers"].items()}}
+
 
 async def auto_scan_loop():
     loop=asyncio.get_running_loop()
@@ -469,6 +574,10 @@ async def auto_scan_loop():
         cycle_started=loop.time()
         try:
             cycle=await asyncio.to_thread(scan_all_markets)
+            try:
+                await run_automatic_ai_review(cycle)
+            except Exception as ai_error:
+                store.log("ai_auto_committee_review_error",{"error":type(ai_error).__name__})
             global last_auto_scan_alert_fingerprint
             failed=[item for item in cycle.get("markets",[]) if item.get("errors",0)>0]
             fingerprint="|".join(f"{item.get('market')}:{item.get('errors')}" for item in failed)
@@ -568,7 +677,7 @@ async def lifespan(app):
     if cloud_store.enabled:
         restore_errors=[]
         try:
-            store.import_cloud_events(cloud_store.load_events())
+            store.import_cloud_events(cloud_store.load_events(limit=10000))
         except Exception as exc:
             cloud_store.last_event_error=str(exc)
             cloud_store._refresh_error()
@@ -1127,6 +1236,18 @@ async def ai_quota_status():
         "model":settings.openrouter_model,
         "account":await openrouter_key_status(settings.openrouter_api_key),
     })
+    last_auto_review=next((event for event in store.recent(200)
+        if event.get("kind")=="ai_auto_committee_review"),None)
+    try:
+        auto_interval=max(900,min(86400,int(os.getenv("AI_AUTO_REVIEW_INTERVAL_SECONDS","1800"))))
+    except (TypeError,ValueError):
+        auto_interval=1800
+    result["automation"]={
+        "enabled":os.getenv("AI_AUTO_REVIEW_ENABLED","true").lower() in {"1","true","yes","on"},
+        "interval_seconds":auto_interval,
+        "last_run":last_auto_review.get("ts") if last_auto_review else None,
+        "policy":"Fresh, risk-approved signals only; advisory reviews never authorize or execute trades.",
+    }
     return result
 
 
@@ -1136,7 +1257,7 @@ def ai_decision_memory(limit:int=Query(default=50,ge=1,le=200)):
     rows=store.recent(1000)
     selected=[]
     for event in rows:
-        if event.get("kind") not in {"ai_committee_review","ai_decision_support","ai_daily_review"}:
+        if event.get("kind") not in {"ai_committee_review","ai_auto_committee_review","ai_decision_support","ai_daily_review"}:
             continue
         payload=event.get("payload") or {}
         if isinstance(payload,str):

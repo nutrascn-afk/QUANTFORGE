@@ -73,6 +73,13 @@ async def generate_content(model, prompt, generation_config, api_keys):
                         "prompt_tokens": metadata.get("promptTokenCount"),
                         "completion_tokens": metadata.get("candidatesTokenCount"),
                         "total_tokens": metadata.get("totalTokenCount"),
+                    }, rate_limits={
+                        "requests_limit": response.headers.get("x-ratelimit-limit-requests"),
+                        "requests_remaining": response.headers.get("x-ratelimit-remaining-requests"),
+                        "requests_reset": response.headers.get("x-ratelimit-reset-requests"),
+                        "tokens_limit": response.headers.get("x-ratelimit-limit-tokens"),
+                        "tokens_remaining": response.headers.get("x-ratelimit-remaining-tokens"),
+                        "tokens_reset": response.headers.get("x-ratelimit-reset-tokens"),
                     }, max_tokens=reserved_tokens)
                     reserved = False
                 with _lock:
@@ -87,7 +94,15 @@ async def generate_content(model, prompt, generation_config, api_keys):
                 if _quota_manager and reserved:
                     _quota_manager.record("gemini", model,
                         "rate_limited" if status == 429 else "error",
-                        rate_limits={"retry_after_seconds": exc.response.headers.get("retry-after")},
+                        rate_limits={
+                            "retry_after_seconds": exc.response.headers.get("retry-after"),
+                            "requests_limit": exc.response.headers.get("x-ratelimit-limit-requests"),
+                            "requests_remaining": exc.response.headers.get("x-ratelimit-remaining-requests"),
+                            "requests_reset": exc.response.headers.get("x-ratelimit-reset-requests"),
+                            "tokens_limit": exc.response.headers.get("x-ratelimit-limit-tokens"),
+                            "tokens_remaining": exc.response.headers.get("x-ratelimit-remaining-tokens"),
+                            "tokens_reset": exc.response.headers.get("x-ratelimit-reset-tokens"),
+                        },
                         error=message, max_tokens=reserved_tokens)
                     reserved = False
                 with _lock:

@@ -84,7 +84,7 @@ def test_provider_reported_empty_request_window_preempts_next_call():
     try:
         manager.reserve("groq", "model", 100)
     except AIQuotaExceeded as exc:
-        assert "provider-reported request window is exhausted" in str(exc)
+        assert "15% safety reserve" in str(exc)
     else:
         raise AssertionError("provider-reported exhausted request window should block")
 
@@ -109,3 +109,48 @@ def test_rate_limit_cooldown_survives_manager_restart():
         assert "persisted provider cooldown" in str(exc)
     else:
         raise AssertionError("persisted provider cooldown should block after restart")
+
+
+def test_provider_request_reserve_keeps_fifteen_percent_headroom(monkeypatch):
+    store = FakeStore()
+    store.provider_limits = {
+        "requests_limit": "100",
+        "requests_remaining": "15",
+        "requests_reset": "30s",
+    }
+    store.provider_at = datetime.now(timezone.utc).isoformat()
+    manager = AIQuotaManager(store)
+    try:
+        manager.reserve("groq", "model", 100)
+    except AIQuotaExceeded as exc:
+        assert "15% safety reserve" in str(exc)
+    else:
+        raise AssertionError("request headroom reserve should block at 15 remaining of 100")
+
+
+def test_provider_token_reserve_accounts_for_next_request(monkeypatch):
+    store = FakeStore()
+    store.provider_limits = {
+        "tokens_limit": "8000",
+        "tokens_remaining": "1600",
+        "tokens_reset": "30s",
+    }
+    store.provider_at = datetime.now(timezone.utc).isoformat()
+    manager = AIQuotaManager(store)
+    try:
+        manager.reserve("groq", "model", 500)
+    except AIQuotaExceeded as exc:
+        assert "15% safety reserve" in str(exc)
+    else:
+        raise AssertionError("token headroom reserve should include request reservation")
+
+
+def test_provider_window_allows_calls_after_reset_even_if_reserve_was_reached():
+    store = FakeStore()
+    store.provider_limits = {
+        "requests_limit": "100",
+        "requests_remaining": "0",
+        "requests_reset": "1s",
+    }
+    store.provider_at = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+    AIQuotaManager(store).reserve("groq", "model", 100)
