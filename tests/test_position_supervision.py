@@ -28,10 +28,12 @@ def test_fresh_one_minute_bar_closes_target_without_waiting_for_full_market_scan
     from datetime import datetime, timezone
 
     broker = configured_broker()
+    frame = market_frame(datetime.now(timezone.utc))
+    broker.positions["BTC/USD"].opened_at = frame.index[-5].isoformat()
     events = []
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles",
-                        lambda *args: market_frame(datetime.now(timezone.utc)))
+                        lambda *args: frame
     monkeypatch.setattr(main.store, "log", lambda kind, payload: events.append((kind, payload)))
     monkeypatch.setattr(main, "persist_broker_state", lambda: True)
     monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
@@ -71,13 +73,15 @@ def test_adverse_mark_change_is_persisted_without_new_best_price(monkeypatch):
     broker = PaperBroker(balance=10000, fee_rate=0, spread_bps=0, slippage_bps=0)
     signal = Signal("BTC/USD", "long", 100, 90, 130, .7, "test", "persistence test")
     assert broker.open(signal)["opened"]
+    frame = market_frame(datetime.now(timezone.utc), price=106.0)
+    broker.positions["BTC/USD"].opened_at = frame.index[-5].isoformat()
     broker.positions["BTC/USD"].best_price = 110.0
     broker.marks["BTC/USD"] = 107.0
     persisted = []
 
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles",
-                        lambda *args: market_frame(datetime.now(timezone.utc), price=106.0))
+                        lambda *args: frame
     monkeypatch.setattr(main.store, "log", lambda *args: None)
     monkeypatch.setattr(main, "persist_broker_state", lambda: persisted.append(broker.export_state()) or True)
     monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
@@ -97,6 +101,7 @@ def test_supervisor_processes_all_pending_minute_bars_in_order(monkeypatch):
 
     broker = configured_broker()
     frame = market_frame(datetime.now(timezone.utc), price=101.0)
+    broker.positions["BTC/USD"].opened_at = frame.index[-5].isoformat()
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
     monkeypatch.setattr(main, "store", type("Store", (), {"log": lambda *args: None})())
