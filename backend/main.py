@@ -1699,7 +1699,11 @@ def _run_api_backtest(req):
  result = run_backtest(
      frame, settings.initial_balance, settings.fee_rate,
      settings.spread_bps, settings.slippage_bps,
-     settings.risk_per_trade, symbol=req.symbol,
+     settings.risk_per_trade,
+     max_exposure=settings.max_exposure,
+     max_daily_loss=settings.max_daily_loss,
+     max_drawdown=settings.max_drawdown,
+     symbol=req.symbol,
  )
  result["market"] = req.market
  result["intrabar_replay"] = False
