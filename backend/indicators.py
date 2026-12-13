@@ -3,7 +3,9 @@ import pandas as pd
 
 REQUIRED={"open","high","low","close","volume"}
 
-def validate_ohlcv(frame):
+def validate_ohlcv(frame, min_bars=60):
+    if isinstance(min_bars, bool) or not isinstance(min_bars, int) or min_bars < 1:
+        raise ValueError("min_bars must be a positive integer.")
     if frame is None or frame.empty: raise ValueError("No market candles returned.")
     missing=REQUIRED-set(frame.columns)
     if missing: raise ValueError(f"Missing OHLCV columns: {sorted(missing)}")
@@ -13,7 +15,7 @@ def validate_ohlcv(frame):
     out=out[(out.close>0)&(out.volume>=0)]
     out=out[(out.high>=out[["open","close","low"]].max(axis=1)) & (out.low<=out[["open","close","high"]].min(axis=1))]
     out=out[~out.index.duplicated(keep="last")].sort_index()
-    if len(out)<60: raise ValueError("At least 60 valid candles are required.")
+    if len(out)<min_bars: raise ValueError(f"At least {min_bars} valid candles are required.")
     return out
 
 def ema(series,period):
