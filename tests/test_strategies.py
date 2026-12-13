@@ -71,3 +71,15 @@ def test_router_reports_risk_reward_and_never_promotes_research_only_strategies(
     _,report=rank_strategy_candidates([candidate],"sideways","contracting",0.8)
     assert report["ranked_candidates"][0]["risk_reward_ratio"]==2.5
     assert "Pairs" in report["execution_scope"]
+
+
+def test_ema_trend_candidate_is_not_discarded_in_sideways_regime():
+    ema_candidate = _signal("TREND_EMA_RSI", "long", confidence=0.66)
+    ranked = route_signals([ema_candidate], "sideways", "stable", 0.9)
+    assert ema_candidate in ranked
+
+
+def test_router_does_not_discard_momentum_when_volatility_expands():
+    momentum = _signal("MOMENTUM_ROC_EMA", "long", confidence=0.66)
+    ranked = route_signals([momentum], "bullish", "expanding", 0.9)
+    assert momentum in ranked
