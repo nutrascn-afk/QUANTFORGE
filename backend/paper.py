@@ -61,6 +61,7 @@ class PaperBroker:
         self.positions = {}
         self.trades = []
         self.marks = {}
+        self.consumed_signal_keys = []
         self.peak_equity = float(balance)
         self.day = datetime.now(timezone.utc).date()
         self.day_start_equity = float(balance)
@@ -79,7 +80,9 @@ class PaperBroker:
         return {
             "version": 1, "initial_balance": self.initial_balance, "cash": self.cash,
             "positions": [asdict(p) for p in self.positions.values()],
-            "trades": self.trades, "marks": self.marks, "peak_equity": self.peak_equity,
+            "trades": self.trades, "marks": self.marks,
+            "consumed_signal_keys": self.consumed_signal_keys[-5000:],
+            "peak_equity": self.peak_equity,
             "day": self.day.isoformat(), "day_start_equity": self.day_start_equity,
             "paused": self.paused, "lock_reason": self.lock_reason,
         }
@@ -131,6 +134,9 @@ class PaperBroker:
         self.positions = positions
         self.trades = list(state.get("trades", []))
         self.marks = marks
+        self.consumed_signal_keys = list(dict.fromkeys(
+            str(key) for key in state.get("consumed_signal_keys", []) if key
+        ))[-5000:]
         self.peak_equity = float(state.get("peak_equity", initial))
         self.day = date.fromisoformat(state.get("day", datetime.now(timezone.utc).date().isoformat()))
         self.day_start_equity = float(state.get("day_start_equity", initial))
@@ -221,7 +227,7 @@ class PaperBroker:
             "risk": self.risk_status(),
         }
 
-    def open(self, signal, risk_scale=1.0):
+    def open(self, signal, risk_scale=1.0, signal_key=None):
         self._check_limits()
         try:
             risk_scale = float(risk_scale)
@@ -246,6 +252,8 @@ class PaperBroker:
             return {"opened": False, "reason": "Long signal requires stop < entry < target."}
         if side == "short" and not target < px < stop:
             return {"opened": False, "reason": "Short signal requires target < entry < stop."}
+        if signal_key and str(signal_key) in self.consumed_signal_keys:
+            return {"opened": False, "reason": "Signal already consumed for this completed candle."}
         if symbol in self.positions:
             return {"opened": False, "reason": "Position already open for this symbol."}
         equity = self._equity()
@@ -277,6 +285,9 @@ class PaperBroker:
             initial_stop=stop, best_price=px, initial_stop_estimated=False
         )
         self.marks[symbol] = px
+        if signal_key:
+            self.consumed_signal_keys.append(str(signal_key))
+            self.consumed_signal_keys = self.consumed_signal_keys[-5000:]
         return {"opened": True, "quantity": quantity, "execution_price": px,
                 "risk": decision.risk_amount, "risk_scale": risk_scale,
                 "risk_pct_equity": decision.risk_amount / equity,
