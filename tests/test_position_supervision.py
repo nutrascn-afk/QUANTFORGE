@@ -83,7 +83,6 @@ def test_adverse_mark_change_is_persisted_without_new_best_price(monkeypatch):
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
     monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
-    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
     monkeypatch.setattr(main.store, "log", lambda *args: None)
     monkeypatch.setattr(main, "persist_broker_state", lambda: persisted.append(broker.export_state()) or True)
     monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
