@@ -100,28 +100,57 @@ class SupabasePersistence:
             self._refresh_error()
             raise
 
-    def load_events(self, limit=5000):
+    def _load_event_rows(self, limit, kind=None):
+        rows = []
+        page_size = 250
+        while len(rows) < limit:
+            start = len(rows)
+            end = min(start + page_size, limit) - 1
+            params = {"select": "id,event_key,ts,kind,payload", "order": "id.desc"}
+            if kind:
+                params["kind"] = f"eq.{kind}"
+            response = self._request(
+                "GET", "quantforge_events", params=params,
+                headers={"Range": f"{start}-{end}"},
+            )
+            page = response.json()
+            rows.extend(page)
+            if len(page) < (end - start + 1):
+                break
+        return rows
+
+    def load_events(self, limit=1200):
+        """Load a bounded startup cache plus older critical records.
+
+        The complete audit trail remains in Supabase. Startup only needs recent
+        operational events, the 500-point portfolio chart window, up to 500
+        recent closed trades for daily review/pattern memory, and recent AI
+        review/quota records.
+        This avoids loading thousands of repetitive stale-price and supervision
+        events into a 512 MiB Render instance.
+        """
         if not self.enabled:
             return []
-        events = []
-        page_size = 1000
         try:
-            while len(events) < limit:
-                start = len(events)
-                end = min(start + page_size, limit) - 1
-                response = self._request("GET", "quantforge_events",
-                                         params={"select": "id,event_key,ts,kind,payload",
-                                                 "order": "id.desc"},
-                                         headers={"Range": f"{start}-{end}"})
-                page = response.json()
-                events.extend(page)
-                if len(page) < (end - start + 1):
-                    break
-            # Restore the newest bounded history, but replay it chronologically.
-            events.sort(key=lambda item: int(item.get("id", 0)))
+            events = self._load_event_rows(max(1, int(limit)))
+            for kind, kind_limit in (
+                ("trade", 500),
+                ("ai_daily_review", 100),
+                ("ai_auto_committee_review", 100),
+                ("ai_quota_usage", 200),
+                ("portfolio_snapshot", 500),
+            ):
+                events.extend(self._load_event_rows(kind_limit, kind=kind))
+
+            # Merge overlapping windows and retain original Supabase ordering.
+            unique = {}
+            for event in events:
+                key = event.get("event_key") or f"id:{event.get('id')}"
+                unique[key] = event
+            events = sorted(unique.values(), key=lambda item: int(item.get("id", 0)))
             self.last_event_error = None
             self._refresh_error()
-            return events[-limit:]
+            return events
         except Exception as exc:
             self.last_event_error = str(exc)
             self._refresh_error()

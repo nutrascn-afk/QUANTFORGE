@@ -349,7 +349,11 @@ async def run_ai_experiment_cycle():
             research_proposals.append(shadow_proposal)
         market_results={}
         for market,symbols in automatic_scan_universe().items():
-            market_results[market]=evaluate_experiments(market_data,symbols[:5],market,settings.scan_timeframe,
+            # Research backtests are synchronous and CPU/data intensive. Keep
+            # them off the event loop so 60-second position supervision remains
+            # responsive while the daily experiment cycle evaluates markets.
+            market_results[market]=await asyncio.to_thread(
+                evaluate_experiments,market_data,symbols[:5],market,settings.scan_timeframe,
                 settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,
                 settings.risk_per_trade,research_proposals)
         candidates=[_aggregate_experiment(market_results,proposal) for proposal in proposals]
@@ -747,7 +751,7 @@ async def lifespan(app):
     if cloud_store.enabled:
         restore_errors=[]
         try:
-            store.import_cloud_events(cloud_store.load_events(limit=10000))
+            store.import_cloud_events(cloud_store.load_events(limit=1200))
         except Exception as exc:
             cloud_store.last_event_error=str(exc)
             cloud_store._refresh_error()
