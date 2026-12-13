@@ -58,16 +58,36 @@ class Store:
             rows=db.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?",(limit,)).fetchall()
         return [dict(r) for r in rows]
 
-    def daily_review_summary(self,limit=100):
-        with self.connect() as db:
-            rows=db.execute("SELECT ts,payload FROM events WHERE kind='trade' ORDER BY id DESC LIMIT ?",(max(1,min(int(limit),500)),)).fetchall()
+    def daily_review_summary(self,limit=100,trades=None):
+        """Summarize one explicitly selected paper-account history when supplied.
+
+        The append-only event table can span multiple paper-account resets. Callers
+        that have the live broker snapshot must pass its trades so AI/research
+        metrics never combine outcomes from different account lifecycles.
+        """
+        bounded_limit=max(1,min(int(limit),500))
+        if trades is None:
+            with self.connect() as db:
+                rows=db.execute("SELECT ts,payload FROM events WHERE kind='trade' ORDER BY id DESC LIMIT ?",(bounded_limit,)).fetchall()
+            source=[]
+            for row in reversed(rows):
+                try:
+                    item=json.loads(row["payload"])
+                    source.append({**item,"closed_at":item.get("closed_at") or row["ts"]})
+                except (TypeError,ValueError):
+                    continue
+        else:
+            source=[item for item in list(trades)[-bounded_limit:] if isinstance(item,dict)]
         trades=[]
-        for row in reversed(rows):
+        for item in source:
             try:
-                item=json.loads(row["payload"])
-                trades.append({"closed_at":row["ts"],"symbol":item.get("symbol"),"strategy":item.get("strategy"),
-                    "side":item.get("side"),"pnl":float(item.get("pnl",0)),"reason":item.get("reason")})
-            except (TypeError,ValueError):
+                pnl=float(item.get("pnl"))
+                if not __import__("math").isfinite(pnl):
+                    continue
+                trades.append({"closed_at":item.get("closed_at"),"symbol":item.get("symbol"),
+                    "strategy":item.get("strategy"),"side":item.get("side"),
+                    "pnl":pnl,"reason":item.get("reason")})
+            except (TypeError,ValueError,OverflowError):
                 continue
         count=len(trades);wins=sum(t["pnl"]>0 for t in trades);losses=sum(t["pnl"]<0 for t in trades)
         gross_profit=sum(t["pnl"] for t in trades if t["pnl"]>0)
@@ -113,16 +133,27 @@ class Store:
         try:return {"ts":row["ts"],**json.loads(row["payload"])}
         except (TypeError,ValueError):return {"ts":row["ts"]}
 
-    def pattern_memory(self):
-        with self.connect() as db:
-            rows=db.execute("SELECT payload FROM events WHERE kind='trade' ORDER BY id ASC").fetchall()
+    def pattern_memory(self,trades=None):
+        """Build strategy patterns from one account, not the lifetime event archive."""
+        if trades is None:
+            with self.connect() as db:
+                rows=db.execute("SELECT payload FROM events WHERE kind='trade' ORDER BY id ASC").fetchall()
+            source=[]
+            for row in rows:
+                try: source.append(json.loads(row["payload"]))
+                except (TypeError,ValueError): continue
+        else:
+            source=[item for item in trades if isinstance(item,dict)]
         groups={}
-        for row in rows:
-            try:trade=json.loads(row["payload"])
-            except (TypeError,ValueError):continue
+        for trade in source:
+            try:
+                pnl=float(trade.get("pnl"))
+                if not __import__("math").isfinite(pnl): continue
+            except (TypeError,ValueError,OverflowError):
+                continue
             key=(trade.get("strategy","unknown"),trade.get("symbol","unknown"))
             g=groups.setdefault(key,{"strategy":key[0],"symbol":key[1],"trades":0,"wins":0,"net_pnl":0.0})
-            pnl=float(trade.get("pnl",0));g["trades"]+=1;g["wins"]+=int(pnl>0);g["net_pnl"]+=pnl
+            g["trades"]+=1;g["wins"]+=int(pnl>0);g["net_pnl"]+=pnl
         result=[]
         for g in groups.values():
             g["win_rate"]=round(g["wins"]/g["trades"],4) if g["trades"] else 0
