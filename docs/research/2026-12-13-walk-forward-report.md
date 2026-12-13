@@ -3,7 +3,7 @@
 **Status: Corrected and validated**
 
 **Run:** GitHub Actions `49141064635`  
-**Artifact:** `quantforge-strategy-research` (artifact ID `16687887354`)  
+**Artifact:** [`quantforge-strategy-research` (artifact ID `16687887354`)](https://github.com/nutrascn-afk/QUANTFORGE/actions/runs/49141064635/artifacts/16687887354)  
 **Artifact ZIP SHA-256:** `01fd8ceed19bc7bd0ea63f5968d1c4a514d418c27a9012e2a7e6f1abd2ef4d4b`  
 **JSON SHA-256:** `3126e635dd4e7ad3a59f63886722df5ad1420ece6743fbf429b506ad2fab7f26`  
 **Data source:** CCXT / Coinbase Exchange, BTC/USD  
