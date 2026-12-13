@@ -106,6 +106,9 @@ def _run(universe, settings_snapshot):
     for market, symbol in requested:
         frame = fetched.get((market, symbol))
         if frame is None:
+            failure = next((item for item in errors if item["market"] == market and item["symbol"] == symbol), {})
+            asset_rows.append({"market": market, "symbol": symbol, "status": "error",
+                               "error": failure.get("error", "Historical data unavailable.")})
             processed_count += 1
             with JOB_LOCK:
                 JOB["progress"] = 50 + round(50 * processed_count / max(len(requested), 1))
@@ -227,7 +230,7 @@ def _run(universe, settings_snapshot):
         },
         "trades": trade_count, "markets": market_summary,
         "assets": sorted(asset_rows, key=lambda row: (row["status"] != "complete",
-                                                        row.get("return_pct", -1e9)), reverse=False),
+                                                        -float(row.get("return_pct", -1e9))), reverse=False),
         "errors": errors[:200], "equity_curve": chart,
         "limitations": [
             "El universo es la watchlist configurada en QUANTFORGE, no todos los instrumentos mundiales.",
