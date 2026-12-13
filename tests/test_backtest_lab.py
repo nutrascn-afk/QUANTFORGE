@@ -37,33 +37,25 @@ def test_backtest_rejects_invalid_configuration(kwargs):
 
 
 def test_stop_first_policy_when_stop_and_target_both_touched(monkeypatch):
-    n = 80
-    close = np.full(n, 100.0)
-    close[3] = 100.0
-    frame = sample_frame(n)
+    from backend.strategy import Signal
+
+    frame = sample_frame(100)
     frame["open"] = 100.0
     frame["high"] = 101.0
     frame["low"] = 99.0
-    frame["close"] = close
-    idx = frame.index
-
-    def fake_ema(series, period):
-        values = np.ones(n)
-        if period == 20:
-            values[0] = 0
-            values[1:] = 2
-        return pd.Series(values, index=idx)
-
-    monkeypatch.setattr(bt, "ema", fake_ema)
-    monkeypatch.setattr(bt, "rsi", lambda series: pd.Series(60.0, index=idx))
-    monkeypatch.setattr(bt, "atr", lambda data: pd.Series(1.0, index=idx))
-    # Trigger a long entry, then make the following bar hit both levels.
-    frame.loc[idx[3], "high"] = 110
-    frame.loc[idx[3], "low"] = 90
-    frame.loc[idx[3], "close"] = 100
-    frame.loc[idx[4], "high"] = 110
-    frame.loc[idx[4], "low"] = 90
-    result = bt.run_backtest(frame, fee_rate=0, spread_bps=0, slippage_bps=0,
-                             risk_fraction=.01, stop_atr=1, reward_r=1)
-    if result["trade_log"]:
+    frame["close"] = 100.0
+    frame.loc[frame.index[61], "high"] = 110.0
+    frame.loc[frame.index[61], "low"] = 90.0
+    signal = Signal("TEST", "long", 100.0, 95.0, 105.0, .7,
+                    "TREND_EMA_RSI", "stop-first replay test")
+    monkeypatch.setattr(
+        bt, "generate_ranked_candidates",
+        lambda data, symbol, **kwargs: ([signal], [signal], {"status": "complete"}),
+    )
+    result = bt.run_backtest(
+        frame, fee_rate=0, spread_bps=0, slippage_bps=0,
+        risk_fraction=.01, stop_atr=1, reward_r=1,
+    )
+    assert result["trade_log"]
+    assert result["trade_log"][0]["exit_reason"] == "stop"
         assert result["trade_log"][0]["exit_reason"] == "stop_loss"
