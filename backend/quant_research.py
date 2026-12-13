@@ -238,7 +238,8 @@ def risk_throttle(volatility, anomaly=None, black_swan=None, trade_history=None,
             if current_time.tzinfo is None:
                 current_time = current_time.replace(tzinfo=timezone.utc)
             else:
-                current_time = current_time.astimezone(timezone.utc)\n            cooldown_remaining=timedelta(hours=24)-(current_time-last_loss.astimezone(timezone.utc))
+                current_time = current_time.astimezone(timezone.utc)
+            cooldown_remaining=timedelta(hours=24)-(current_time-last_loss.astimezone(timezone.utc))
         except (TypeError,ValueError,OverflowError):
             cooldown_remaining=timedelta(hours=24)
         if cooldown_remaining.total_seconds()>0:
