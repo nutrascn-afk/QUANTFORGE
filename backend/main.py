@@ -80,6 +80,40 @@ MAX_DATA_AGE_SECONDS = {
 }
 
 
+def runtime_memory_status():
+    """Read current Linux RSS without adding a heavyweight runtime dependency."""
+    try:
+        with open("/proc/self/statm", "r", encoding="ascii") as handle:
+            resident_pages = int(handle.read().split()[1])
+        rss_mb = resident_pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024)
+    except (OSError, ValueError, IndexError, AttributeError):
+        rss_mb = None
+    pressure = ("unknown" if rss_mb is None else
+                "critical" if rss_mb >= 470 else
+                "warning" if rss_mb >= 430 else "normal")
+    return {"rss_mb": round(rss_mb, 1) if rss_mb is not None else None,
+            "limit_mb": 512, "pressure": pressure,
+            "warning_threshold_mb": 430, "critical_threshold_mb": 470}
+
+
+def scan_runtime_status(now=None):
+    """Expose scan freshness independently of HTTP process liveness."""
+    cycle = last_auto_scan_cycle
+    if not cycle or not cycle.get("ts"):
+        return {"health": "waiting", "age_seconds": None}
+    try:
+        timestamp = datetime.fromisoformat(str(cycle["ts"]).replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        age = max(0.0, ((now or datetime.now(timezone.utc)) - timestamp).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return {"health": "unknown", "age_seconds": None}
+    stale_after = max(settings.scan_interval_seconds * 2,
+                      settings.scan_interval_seconds + 300)
+    return {"health": "stale" if age > stale_after else "healthy",
+            "age_seconds": round(age, 1), "stale_after_seconds": stale_after}
+
+
 def completed_bar_as_of(frame):
     if frame is None or len(frame)==0:
         return datetime.now(timezone.utc)
@@ -1038,7 +1072,18 @@ async def telegram_webhook(request: Request):
 
 
 @app.get("/api/health")
-def health():return {"status":"ok","mode":"paper-only","live_trading":False,"autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),"persistence_enabled":cloud_store.enabled,"persistence_healthy":cloud_store.enabled and not cloud_store.last_error,"daily_ai_review_enabled":settings.ai_daily_review_enabled and bool(settings.gemini_api_keys),"version":"1.2.0"}
+def health():
+    scan_health = scan_runtime_status()
+    memory = runtime_memory_status()
+    return {"status":"ok","mode":"paper-only","live_trading":False,
+        "autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),
+        "persistence_enabled":cloud_store.enabled,
+        "persistence_healthy":cloud_store.enabled and not cloud_store.last_error,
+        "daily_ai_review_enabled":settings.ai_daily_review_enabled and bool(settings.gemini_api_keys),
+        "scan_health":scan_health["health"],"scan_age_seconds":scan_health["age_seconds"],
+        "memory_pressure":memory["pressure"],"memory_rss_mb":memory["rss_mb"],
+        "market_data_cache_entries":market_data.cache_status()["cache_entries"],
+        "version":"1.2.0"}
 
 @app.get("/api/data/providers")
 def data_provider_status():
@@ -1180,7 +1225,9 @@ def operations_status():
         "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds,
         "last_scan_cycle":last_auto_scan_cycle,
         "position_supervision":last_position_supervision_cycle,
-        "scan_age_seconds":max(0.0,(datetime.now(timezone.utc)-datetime.fromisoformat(last_auto_scan_cycle["ts"].replace("Z","+00:00"))).total_seconds()) if last_auto_scan_cycle and last_auto_scan_cycle.get("ts") else None,
+        "scan_age_seconds":scan_runtime_status()["age_seconds"],
+        "scan_health":scan_runtime_status()["health"],
+        "runtime":{"memory":runtime_memory_status(),"market_data_cache":market_data.cache_status()},
         "markets_configured":len(universe),"symbols_configured":sum(len(v) for v in universe.values()),
         "market_coverage":(last_auto_scan_cycle or {}).get("markets",[]),
         "data_quality":{"symbols_reporting":research_count,

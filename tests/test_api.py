@@ -17,6 +17,9 @@ def test_health_is_paper_only():
     assert isinstance(response.json()["persistence_enabled"], bool)
     assert isinstance(response.json()["persistence_healthy"], bool)
     assert isinstance(response.json()["daily_ai_review_enabled"], bool)
+    assert response.json()["scan_health"] in {"waiting", "healthy", "stale", "unknown"}
+    assert response.json()["memory_pressure"] in {"normal", "warning", "critical", "unknown"}
+    assert isinstance(response.json()["market_data_cache_entries"], int)
 
 def test_dashboard_is_served():
     response=request("GET","/")
