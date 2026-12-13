@@ -51,6 +51,7 @@ from .execution_sim import simulate_execution
 from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
+from .historical_research import (start_historical_job, historical_job_status, historical_universe)
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
 store=Store(settings.database_path);store.set_cloud(cloud_store)
@@ -1117,6 +1118,27 @@ def market_for_symbol(symbol):
     for market,symbols in automatic_scan_universe().items():
         if symbol in symbols:return market
     return settings.scan_market
+
+@app.get("/api/research/historical/universe")
+def historical_research_universe():
+    return {"period": {"start": "2016-12-13", "end": "2026-12-13"},
+            "interval": "1d", "markets": historical_universe(),
+            "mode": "read-only historical paper replay"}
+
+
+@app.post("/api/research/historical/start")
+def start_historical_research(initial_balance: float = Query(default=10000, gt=0, le=100000000)):
+    """Start an isolated historical replay; never modifies the live Paper broker."""
+    return start_historical_job(initial_balance)
+
+
+@app.get("/api/research/historical/{job_id}")
+def get_historical_research(job_id: str):
+    result = historical_job_status(job_id)
+    if result is None:
+        raise HTTPException(404, "Historical research job not found on this service instance.")
+    return result
+
 
 @app.get("/api/research")
 def research_summary():
