@@ -35,7 +35,7 @@ def test_crypto_candles_since_paginates_without_gaps(monkeypatch):
     assert frame.index.is_monotonic_increasing
     assert frame.index[0] == start
     assert frame.index[-1] == start + pd.Timedelta(minutes=1499)
-    assert len(calls) == 3
+    assert len(calls) == 2
     assert calls[0][1] == 1000
     assert calls[1][0] > calls[0][0]
 
