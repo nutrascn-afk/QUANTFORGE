@@ -30,6 +30,7 @@ from .ai_intelligence import (build_decision_intelligence,evaluate_committee_his
 from .strategy import Signal
 from .engine import rebase_signal, resolve_exit
 from .backtest import run_backtest, run_intrabar_backtest
+from . import historical_research
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
@@ -1841,6 +1842,33 @@ def _run_api_backtest(req):
      " This provider/timeframe path uses signal-timeframe OHLCV; it does not claim 1m intrabar replay."
  ).strip()
  return result
+
+
+@app.post("/api/research/historical/start")
+def start_historical_research():
+    """Start a read-only ten-year daily backtest across the configured market universe."""
+    universe = {market: list(symbols) for market, symbols in AUTO_SCAN_UNIVERSE.items()}
+    if settings.scan_market in universe:
+        universe[settings.scan_market] = list(dict.fromkeys(
+            [*universe[settings.scan_market], *settings.scan_symbols]
+        ))
+    snapshot = {
+        "initial_balance": settings.initial_balance,
+        "fee_rate": settings.fee_rate,
+        "spread_bps": settings.spread_bps,
+        "slippage_bps": settings.slippage_bps,
+        "risk_fraction": settings.risk_per_trade,
+        "max_exposure": settings.max_exposure,
+        "max_daily_loss": settings.max_daily_loss,
+        "max_drawdown": settings.max_drawdown,
+    }
+    return historical_research.start_research(universe, snapshot)
+
+
+@app.get("/api/research/historical")
+def historical_research_status():
+    """Return progress or the completed ten-year research report."""
+    return historical_research.research_status()
 
 
 @app.post("/api/backtest")
