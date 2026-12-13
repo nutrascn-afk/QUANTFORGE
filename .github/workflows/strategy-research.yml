@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CRYPTO_EXCHANGE: coinbaseexchange
+      CRYPTO_EXCHANGE: binanceus,coinbaseexchange
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
       - name: Fetch public market history and run train/holdout research
         run: |
           python scripts/run_strategy_research.py \
-            --exchange coinbaseexchange \
+            --exchange binanceus,coinbaseexchange \
             --symbol BTC/USD \
             --days 180 \
             --output artifacts/strategy-research.json
