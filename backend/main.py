@@ -3,6 +3,7 @@ import math
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
+from copy import deepcopy
 from threading import Lock,RLock
 import hmac
 import hashlib
@@ -659,7 +660,7 @@ def supervise_open_positions_once():
     global last_position_supervision_cycle
     with broker_lock:
         positions=list(broker.positions.values())
-        initial_state=broker.export_state()
+        initial_state=deepcopy(broker.export_state())
     checked=stale=errors=closed_count=0
     changed=False
     for position in positions:
