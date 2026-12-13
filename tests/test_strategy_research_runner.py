@@ -1,4 +1,8 @@
-from scripts.run_strategy_research import STRATEGY_FILTERS, training_score
+import pandas as pd
+
+from scripts.run_strategy_research import (
+    STRATEGY_FILTERS, training_score, _resample_hourly_to_4h,
+)
 
 
 def test_research_matrix_covers_bot_strategy_families():
@@ -26,3 +30,24 @@ def test_training_objective_is_return_minus_drawdown_penalty():
         "return_pct": 8.0, "max_drawdown": 0.06,
     }
     assert training_score(metrics) == 2.0
+
+def test_research_resamples_only_complete_4h_candles_from_hourly_history():
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    index = pd.date_range(start, periods=9, freq="1h")
+    hourly = pd.DataFrame({
+        "open": [100.0 + i for i in range(9)],
+        "high": [102.0 + i for i in range(9)],
+        "low": [99.0 + i for i in range(9)],
+        "close": [101.0 + i for i in range(9)],
+        "volume": [10.0] * 9,
+    }, index=index)
+    hourly.attrs["provider"] = "CCXT/test"
+
+    result = _resample_hourly_to_4h(hourly)
+
+    assert len(result) == 2
+    assert list(result.index) == [start, start + pd.Timedelta(hours=4)]
+    assert result.iloc[0]["high"] == 105.0
+    assert result.iloc[0]["close"] == 104.0
+    assert result.attrs["provider"].endswith("1h resampled to 4h")
+
