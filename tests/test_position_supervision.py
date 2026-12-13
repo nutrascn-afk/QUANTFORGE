@@ -147,8 +147,9 @@ def test_crypto_supervisor_fails_closed_on_internal_minute_gap(monkeypatch):
 
     broker = configured_broker()
     frame = market_frame(datetime.now(timezone.utc), price=101.0)
-    broker.positions["BTC/USD"].opened_at = frame.index[-8].isoformat()
-    broker.positions["BTC/USD"].last_processed_bar = frame.index[-8].isoformat()
+    last_processed = frame.index[-8].isoformat()
+    broker.positions["BTC/USD"].opened_at = last_processed
+    broker.positions["BTC/USD"].last_processed_bar = last_processed
     frame = frame.drop(frame.index[-4])
     events = []
     monkeypatch.setattr(main, "broker", broker)
@@ -160,5 +161,5 @@ def test_crypto_supervisor_fails_closed_on_internal_minute_gap(monkeypatch):
 
     assert result["history_gaps"] == 1
     assert result["processed_bars"] == 0
-    assert broker.positions["BTC/USD"].last_processed_bar == frame.index[-8].isoformat()
+    assert broker.positions["BTC/USD"].last_processed_bar == last_processed
     assert any(kind == "position_supervision_history_gap" for kind, _ in events)
