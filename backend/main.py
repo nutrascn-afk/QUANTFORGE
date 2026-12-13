@@ -234,9 +234,31 @@ def persist_broker_state():
         cloud_store._refresh_error()
         return False
 
+def current_trade_history():
+    """Snapshot only the trades belonging to the currently restored paper broker."""
+    with broker_lock:
+        return [dict(item) for item in broker.trades[-500:] if isinstance(item,dict)]
+
+
+def trade_history_signature(trades):
+    canonical=[{
+        "closed_at":item.get("closed_at"),"symbol":item.get("symbol"),
+        "strategy":item.get("strategy"),"side":item.get("side"),
+        "quantity":item.get("quantity"),"entry":item.get("entry"),
+        "exit":item.get("exit"),"pnl":item.get("pnl"),"reason":item.get("reason"),
+    } for item in trades]
+    raw=json.dumps(canonical,sort_keys=True,separators=(",",":"),default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 async def run_daily_ai_review():
-    summary=store.daily_review_summary()
+    trades=current_trade_history()
+    summary=store.daily_review_summary(trades=trades)
     report=await daily_review(summary,settings.gemini_model,settings.gemini_api_keys)
+    report["trade_history_scope"]="current_paper_account"
+    report["trade_history_signature"]=trade_history_signature(trades)
+    report["trade_history_closed_trades"]=summary["closed_trades"]
+    report["trade_history_net_pnl"]=summary["net_pnl"]
     store.log("ai_daily_review",report)
     return report
 
@@ -297,14 +319,9 @@ def last_ai_shadow_champion():
 
 
 def learning_report():
-    trades=[]
-    for event in reversed(store.recent(2000)):
-        if event.get("kind")!="trade":continue
-        try:
-            payload=json.loads(event.get("payload") or "{}") if isinstance(event.get("payload"),str) else event.get("payload") or {}
-            if isinstance(payload,dict):trades.append({**payload,"closed_at":event.get("ts")})
-        except (TypeError,ValueError):
-            continue
+    # The persistent event log is an audit archive across resets; learning is
+    # scoped to the currently restored paper account to avoid mixing lifecycles.
+    trades=current_trade_history()
     report=analyse_closed_trades(trades,minimum_group=5,window=10)
     with research_lock:
         frames=dict(latest_research_frames)
@@ -334,7 +351,7 @@ def learning_report():
 
 
 async def run_ai_experiment_cycle():
-    summary=store.daily_review_summary(limit=200)
+    summary=store.daily_review_summary(limit=200,trades=current_trade_history())
     learning=learning_report()
     if summary.get("closed_trades",0)<10:
         result={"status":"insufficient_trade_history","experiments":[],"closed_trades":summary.get("closed_trades",0),
@@ -411,9 +428,13 @@ async def daily_ai_review_loop():
             now=datetime.now(timezone.utc)
             last=store.last_daily_review()
             last_ts=(last or {}).get("ts")
+            trades=current_trade_history()
+            summary=store.daily_review_summary(trades=trades)
+            signature=trade_history_signature(trades)
+            review_needs_current_account=bool(trades) and (last or {}).get("trade_history_signature")!=signature
             if (settings.ai_daily_review_enabled and settings.gemini_api_keys
-                    and daily_review_due(now,last_ts)
-                    and store.daily_review_summary().get("closed_trades",0)>0):
+                    and (daily_review_due(now,last_ts) or review_needs_current_account)
+                    and summary.get("closed_trades",0)>0):
                 await run_daily_ai_review()
                 await run_ai_experiment_cycle()
         except Exception as exc:
@@ -966,7 +987,7 @@ def research_summary():
         "coverage":{"symbols_with_research":research_count,"markets":sorted({v.get("market") for v in research_items})},
         "latest_symbols":research_items,
         "portfolio_allocation":allocation,
-        "trade_review":store.daily_review_summary(limit=200),
+        "trade_review":store.daily_review_summary(limit=200,trades=trades),
         "predictive_evaluation":evaluate_forecast_history(store.recent(5000)),
         "monte_carlo":monte_carlo_trade_paths(trades,simulations=1000,initial_balance=settings.initial_balance),
         "portfolio_stress":stress,"portfolio_risk":risk,
@@ -1177,7 +1198,7 @@ def events(limit:int=50):return store.recent(max(1,min(limit,200)))
 def news(limit:int=20):return headlines(limit=max(1,min(limit,50)))
 
 @app.get("/api/memory")
-def memory():return {"patterns":store.pattern_memory(),"note":"Historical paper-trade outcomes only; small samples are not statistically reliable."}
+def memory():return {"patterns":store.pattern_memory(current_trade_history()),"note":"Current paper-account outcomes only; the audit archive may include prior account lifecycles."}
 
 @app.post("/api/advice")
 async def advice(req:AdviceRequest):return await advise(req.signal,req.context)
@@ -1456,7 +1477,7 @@ def ai_key_status():
 def ai_review_status():
     return {"enabled":settings.ai_daily_review_enabled,"configured":bool(settings.gemini_api_keys),
             "key_pool":key_pool_status(settings.gemini_api_keys), "model":settings.gemini_model,"schedule":"Daily at 23:55 UTC",
-            "last_review":store.last_daily_review(),"trade_summary":store.daily_review_summary(limit=100)}
+            "last_review":store.last_daily_review(),"trade_summary":store.daily_review_summary(limit=100,trades=current_trade_history())}
 
 @app.get("/api/ai/learning")
 def ai_learning_status():
@@ -1497,7 +1518,7 @@ def approve_ai_shadow_experiment(experiment_id:str):
 async def ai_experiments_now():
     if not settings.gemini_api_keys:
         raise HTTPException(503,"Configure GEMINI_API_KEY through GEMINI_API_KEY_4 to enable Gemini experiments.")
-    if store.daily_review_summary(limit=200).get("closed_trades",0)<10:
+    if store.daily_review_summary(limit=200,trades=current_trade_history()).get("closed_trades",0)<10:
         raise HTTPException(409,"At least 10 closed paper trades are required before experiments.")
     previous=last_ai_experiment_cycle()
     if previous and previous.get("status")=="completed" and previous.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
@@ -1513,9 +1534,12 @@ async def ai_review_now():
     if not settings.gemini_api_keys:
         raise HTTPException(503,"Configure GEMINI_API_KEY through GEMINI_API_KEY_4 in the hosting environment to enable Gemini analysis.")
     last=store.last_daily_review()
-    if last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat():
+    trades=current_trade_history()
+    signature=trade_history_signature(trades)
+    if (last and last.get("ts","")[:10]==datetime.now(timezone.utc).date().isoformat()
+            and last.get("trade_history_signature")==signature):
         return last
-    if store.daily_review_summary().get("closed_trades",0)==0:
+    if store.daily_review_summary(trades=trades).get("closed_trades",0)==0:
         raise HTTPException(409,"No completed paper trades are available for analysis yet.")
     try:return await run_daily_ai_review()
     except Exception as exc:
