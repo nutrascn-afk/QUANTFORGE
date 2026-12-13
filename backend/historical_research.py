@@ -88,6 +88,7 @@ def _run(universe, settings_snapshot):
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(_fetch_history, symbol, market): (market, symbol)
                    for market, symbol in requested}
+        fetched_count = 0
         for future in as_completed(futures):
             market, symbol = futures[future]
             try:
@@ -95,8 +96,13 @@ def _run(universe, settings_snapshot):
             except Exception as exc:
                 errors.append({"market": market, "symbol": symbol, "stage": "data",
                                "error": str(exc)[:240]})
+            fetched_count += 1
+            with JOB_LOCK:
+                JOB["progress"] = round(50 * fetched_count / max(len(requested), 1))
+                JOB["completed"] = fetched_count
 
     curves, asset_rows, trade_count = {}, [], 0
+    processed_count = 0
     for market, symbol in requested:
         frame = fetched.get((market, symbol))
         if frame is None:
@@ -135,6 +141,10 @@ def _run(universe, settings_snapshot):
                            "error": str(exc)[:240]})
             asset_rows.append({"market": market, "symbol": symbol, "status": "error",
                                "error": str(exc)[:240]})
+        processed_count += 1
+        with JOB_LOCK:
+            JOB["progress"] = 50 + round(50 * processed_count / max(len(requested), 1))
+            JOB["completed"] = len(requested) + processed_count
 
     if not curves:
         raise RuntimeError("Ningún activo produjo un backtest válido. Revisa proveedor y cobertura.")
