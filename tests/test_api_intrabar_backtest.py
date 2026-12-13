@@ -6,7 +6,9 @@ from backend.main import BacktestRequest
 def test_crypto_higher_timeframe_api_backtest_uses_intrabar_engine(monkeypatch):
     import backend.main as main
 
-    index = pd.date_range("2026-01-01", periods=70, freq="4h", tz="UTC")
+    now = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=1)
+    boundary = now.floor("4h")
+    index = pd.date_range(end=boundary, periods=70, freq="4h")
     close = [100.0] * len(index)
     signal_frame = pd.DataFrame({
         "open": close, "high": [101.0] * len(index),
@@ -97,11 +99,14 @@ def test_api_resamples_only_complete_hourly_bars_when_4h_is_unsupported(monkeypa
         "BTC/USD", "crypto", "4h", start, start + pd.Timedelta(hours=8), 2
     )
 
-    assert len(result) == 2
-    assert list(result.index) == [start, start + pd.Timedelta(hours=4)]
+    assert len(result) == 3
+    assert list(result.index) == [
+        start, start + pd.Timedelta(hours=4), start + pd.Timedelta(hours=8)
+    ]
     assert result.iloc[0]["open"] == 100.0
     assert result.iloc[0]["high"] == 105.0
     assert result.iloc[0]["low"] == 99.0
     assert result.iloc[0]["close"] == 104.0
+    assert result.iloc[-1]["open"] == 108.0  # current partial bucket is an interval marker only
     assert "1h resampled to 4h" in result.attrs["provider"]
 
