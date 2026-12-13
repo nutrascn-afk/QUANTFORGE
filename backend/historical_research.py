@@ -232,6 +232,7 @@ def _run(universe, settings_snapshot):
             "method": "Chronological 70/30 holdout per asset; fixed strategy rules; no parameter fitting on the holdout.",
             "portfolio": _metrics(oos_portfolio_equity),
             "buy_hold_benchmark": _metrics(oos_benchmark_equity),
+            "trades": sum(int(row.get("out_of_sample", {}).get("trades", 0)) for row in asset_rows if row["status"] == "complete"),
         },
         "trades": trade_count, "markets": market_summary,
         "total_fees": round(sum(float(row.get("fees") or 0) for row in asset_rows if row["status"] == "complete"), 2),
