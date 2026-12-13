@@ -42,6 +42,7 @@ def test_crypto_higher_timeframe_api_backtest_uses_intrabar_engine(monkeypatch):
     assert result["data_provider"] == "CCXT/test"
     assert calls[0][0:2] == ("signal", "4h")
     assert calls[1][0] == "minute"
+    assert calls[1][1] == signal_frame.index[61] - pd.Timedelta(hours=60)
 
 
 def test_non_crypto_api_backtest_discloses_no_intrabar_replay(monkeypatch):
