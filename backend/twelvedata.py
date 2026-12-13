@@ -20,8 +20,8 @@ def parse_time_series(payload: dict) -> pd.DataFrame:
     if payload.get("status") == "error":
         message = str(payload.get("message") or "provider rejected the request")
         # Provider messages are untrusted and may echo request parameters.
-        message = re.sub(r"(?i)(api[_-]?key|apikey|token)=([^&\\s]+)",
-                         r"\\1=[REDACTED]", message)
+        message = re.sub(r"(?i)(api[_-]?key|apikey|token)=([^&\s]+)",
+                         r"\1=[REDACTED]", message)
         raise RuntimeError("Twelve Data: " + message[:180])
     values = payload.get("values")
     if not isinstance(values, list) or not values:
