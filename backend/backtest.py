@@ -1,13 +1,25 @@
-"""Deterministic OHLCV backtest with conservative intrabar stop/target handling.
+"""Historical Paper Trading replay built on the same deterministic engine as the live bot.
 
-Signals are formed from completed prior candles and entered on the next candle close.
-If a candle touches both stop and target, the stop is assumed to fill first.
-All outputs are historical estimates, not execution guarantees.
+Signals are generated only from prior completed candles; the next candle open is
+used as the historical execution reference. Intrabar stop/target resolution is
+pessimistic (stop first if both levels trade). Fees, spread and slippage are
+charged on both sides. Results are estimates, not execution guarantees.
 """
+from __future__ import annotations
+
 import math
+from types import SimpleNamespace
+
 import pandas as pd
 
-from .indicators import validate_ohlcv, ema, rsi, atr
+from .indicators import validate_ohlcv, atr
+from .engine import (
+    generate_ranked_candidates,
+    rebase_signal,
+    calculate_position_size,
+    resolve_exit,
+)
+from .position_intelligence import assess_position
 
 
 def _finite_parameter(name, value, low, high, *, inclusive_low=True):
@@ -26,19 +38,60 @@ def _ratio(numerator, denominator):
     return round(float(numerator / denominator), 4) if denominator > 1e-12 else None
 
 
-def run_backtest(frame, initial_balance=10000, fee_rate=.001, spread_bps=2,
-                 slippage_bps=3, risk_fraction=.005, fast_period=20,
-                 slow_period=50, rsi_long_min=45, rsi_long_max=72,
-                 rsi_short_min=28, rsi_short_max=55, stop_atr=2.0,
-                 reward_r=3.0, evaluation_start=0):
+def _mark_equity(cash, position, mark, fee_rate, cost):
+    if position is None:
+        return cash
+    exit_price = mark * (1 - cost if position["side"] == "long" else 1 + cost)
+    direction = 1 if position["side"] == "long" else -1
+    gross = (exit_price - position["entry"]) * position["quantity"] * direction
+    exit_fee = abs(exit_price * position["quantity"]) * fee_rate
+    return cash + position["margin"] + gross - exit_fee
+
+
+def run_backtest(
+    frame,
+    initial_balance=10000,
+    fee_rate=.001,
+    spread_bps=2,
+    slippage_bps=3,
+    risk_fraction=.005,
+    fast_period=20,
+    slow_period=50,
+    rsi_long_min=45,
+    rsi_long_max=72,
+    rsi_short_min=28,
+    rsi_short_max=55,
+    stop_atr=2.0,
+    reward_r=3.0,
+    evaluation_start=0,
+    *,
+    long_only=False,
+    allowed_strategies=None,
+    regime="unknown",
+    volatility_regime="stable",
+    regime_confidence=0.0,
+    trailing_atr_frame=None,
+):
+    """Replay the live strategy ensemble and shared sizing/exit rules.
+
+    The legacy EMA/RSI tuning arguments remain accepted for API compatibility;
+    actual candidate rules and stop/target geometry now come from the shared
+    strategy ensemble. Use allowed_strategies and long_only for research filters.
+    Supply trailing_atr_frame when replaying a non-hourly strategy timeframe and
+    an independently timestamped hourly ATR series is available.
+    """
     data = validate_ohlcv(frame)
     initial_balance = _finite_parameter("initial_balance", initial_balance, 0, 1e15, inclusive_low=False)
     fee_rate = _finite_parameter("fee_rate", fee_rate, 0, .05)
     spread_bps = _finite_parameter("spread_bps", spread_bps, 0, 1000)
     slippage_bps = _finite_parameter("slippage_bps", slippage_bps, 0, 1000)
     risk_fraction = _finite_parameter("risk_fraction", risk_fraction, 0, .1, inclusive_low=False)
-    stop_atr = _finite_parameter("stop_atr", stop_atr, .1, 10, inclusive_low=False)
-    reward_r = _finite_parameter("reward_r", reward_r, .1, 20, inclusive_low=False)
+    if isinstance(evaluation_start, bool) or not isinstance(evaluation_start, int) or evaluation_start < 0:
+        raise ValueError("evaluation_start must be a non-negative integer.")
+    # Retain validation for old callers, although signal-specific exits now
+    # define their own stop/target distances.
+    _finite_parameter("stop_atr", stop_atr, .1, 10, inclusive_low=False)
+    _finite_parameter("reward_r", reward_r, .1, 20, inclusive_low=False)
     if isinstance(fast_period, bool) or not isinstance(fast_period, int) or not 2 <= fast_period <= 200:
         raise ValueError("fast_period must be an integer from 2 to 200.")
     if isinstance(slow_period, bool) or not isinstance(slow_period, int) or not fast_period < slow_period <= 500:
@@ -49,94 +102,161 @@ def run_backtest(frame, initial_balance=10000, fee_rate=.001, spread_bps=2,
     if rsi_long_min >= rsi_long_max or rsi_short_min >= rsi_short_max:
         raise ValueError("RSI bounds must be increasing.")
 
-    close = data.close
-    fast, slow = ema(close, fast_period), ema(close, slow_period)
-    momentum, volatility = rsi(close), atr(data)
+    if trailing_atr_frame is not None:
+        trailing_data = validate_ohlcv(trailing_atr_frame)
+        trailing_atr = atr(trailing_data).reindex(data.index, method="ffill")
+    else:
+        trailing_atr = atr(data)
+
+    allowed = {str(item).upper() for item in allowed_strategies} if allowed_strategies else None
+    allowed_sides = {"long"} if long_only else {"long", "short"}
     cash = float(initial_balance)
-    quantity = 0.0
-    side = None
-    entry = stop = target = 0.0
-    entry_fee = 0.0
-    entry_index = None
+    position = None
     equity_curve = []
     trades = []
-    active_bars = 0
     total_fees = 0.0
+    active_bars = 0
     cost = (spread_bps + slippage_bps) / 10000.0
-    start_index = max(2, min(int(evaluation_start), len(data) - 1))
+    start_index = max(61, min(evaluation_start, len(data) - 1))
 
     for i in range(start_index, len(data)):
         row = data.iloc[i]
-        px = float(row.close)
-        if quantity == 0:
-            previous = i - 1
-            if (pd.notna(fast.iloc[previous]) and pd.notna(slow.iloc[previous])
-                    and pd.notna(volatility.iloc[previous])):
-                cross_up = fast.iloc[previous] > slow.iloc[previous] and fast.iloc[previous-1] <= slow.iloc[previous-1]
-                cross_down = fast.iloc[previous] < slow.iloc[previous] and fast.iloc[previous-1] >= slow.iloc[previous-1]
-                direction = "long" if cross_up and rsi_long_min <= momentum.iloc[previous] <= rsi_long_max else (
-                    "short" if cross_down and rsi_short_min <= momentum.iloc[previous] <= rsi_short_max else None)
-                if direction:
-                    entry = px * (1 + cost if direction == "long" else 1 - cost)
-                    distance = stop_atr * float(volatility.iloc[previous])
-                    stop = entry - distance if direction == "long" else entry + distance
-                    target = entry + reward_r * distance if direction == "long" else entry - reward_r * distance
-                    quantity = min(cash * risk_fraction / max(distance, 1e-12), cash * .25 / entry)
-                    fee = quantity * entry * fee_rate
-                    if quantity > 0 and quantity * entry + fee <= cash:
-                        cash -= quantity * entry + fee
-                        entry_fee = fee
-                        total_fees += fee
-                        side = direction
-                        entry_index = i
-                    else:
-                        quantity = 0.0
-        else:
+        open_price, high, low, close = map(float, (row.open, row.high, row.low, row.close))
+        if not all(math.isfinite(x) and x > 0 for x in (open_price, high, low, close)):
+            equity_curve.append(_mark_equity(cash, position, close if math.isfinite(close) and close > 0 else 1.0, fee_rate, cost))
+            continue
+
+        if position is not None:
             active_bars += 1
-            high, low, open_price = float(row.high), float(row.low), float(row.open)
-            if side == "long":
-                stop_hit, target_hit = low <= stop, high >= target
-                exit_reason = "stop_loss" if stop_hit else "take_profit" if target_hit else None
-                if exit_reason == "stop_loss":
-                    raw_exit = min(open_price, stop)  # gap-through stop: fill at the worse open
-                elif exit_reason == "take_profit":
-                    raw_exit = max(open_price, target)
-            else:
-                stop_hit, target_hit = high >= stop, low <= target
-                exit_reason = "stop_loss" if stop_hit else "take_profit" if target_hit else None
-                if exit_reason == "stop_loss":
-                    raw_exit = max(open_price, stop)
-                elif exit_reason == "take_profit":
-                    raw_exit = min(open_price, target)
-            # Pessimistic stop-first resolution when both levels trade inside one OHLC bar.
-            if exit_reason:
-                exit_price = raw_exit * (1 - cost if side == "long" else 1 + cost)
-                exit_fee = quantity * exit_price * fee_rate
-                gross_pnl = quantity * (exit_price - entry) * (1 if side == "long" else -1)
-                net_pnl = gross_pnl - entry_fee - exit_fee
-                if side == "long":
-                    cash += quantity * exit_price - exit_fee
-                else:
-                    cash += quantity * (2 * entry - exit_price) - exit_fee
+            bar_exit = resolve_exit(
+                SimpleNamespace(side=position["side"], stop=position["stop"], target=position["target"]),
+                open_price, high, low,
+            )
+            if bar_exit.get("status") == "invalid_data":
+                equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
+                continue
+
+            if bar_exit.get("status") == "exit":
+                raw_exit = float(bar_exit["price"])
+                exit_price = raw_exit * (1 - cost if position["side"] == "long" else 1 + cost)
+                direction = 1 if position["side"] == "long" else -1
+                gross = (exit_price - position["entry"]) * position["quantity"] * direction
+                exit_fee = abs(exit_price * position["quantity"]) * fee_rate
+                net = gross - position["entry_fee"] - exit_fee
+                cash += position["margin"] + gross - exit_fee
                 total_fees += exit_fee
                 trades.append({
-                    "side": side, "entry": entry, "exit": exit_price,
-                    "quantity": quantity, "pnl": net_pnl, "gross_pnl": gross_pnl,
-                    "fees": entry_fee + exit_fee, "exit_reason": exit_reason,
-                    "bars_held": i - entry_index,
+                    "symbol": position["symbol"], "strategy": position["strategy"],
+                    "side": position["side"], "entry": position["entry"],
+                    "exit": exit_price, "quantity": position["quantity"],
+                    "pnl": net, "gross_pnl": gross,
+                    "fees": position["entry_fee"] + exit_fee,
+                    "exit_reason": bar_exit["reason"],
+                    "bars_held": i - position["entry_index"],
+                    "signal_time": position["signal_time"],
+                    "entry_time": str(data.index[i]),
+                    "exit_time": str(data.index[i]),
                 })
-                quantity = 0.0
-                entry_fee = 0.0
-                side = None
-                entry_index = None
+                position = None
+            else:
+                favourable = high if position["side"] == "long" else low
+                if position["side"] == "long":
+                    position["best_price"] = max(position["best_price"], favourable)
+                else:
+                    position["best_price"] = min(position["best_price"], favourable)
 
-        mark = float(row.close)
-        equity_curve.append(cash + (quantity * mark if side == "long" else
-                              quantity * (2 * entry - mark) if side == "short" else 0.0))
+                # Match the live supervisor's information boundary: only use
+                # ATR from a completed prior bar when managing this bar.
+                known_atr = float(trailing_atr.iloc[i - 1]) if i > 0 and pd.notna(trailing_atr.iloc[i - 1]) else None
+                management_position = SimpleNamespace(
+                    symbol=position["symbol"], side=position["side"],
+                    entry=position["entry"], stop=position["stop"],
+                    target=position["target"], initial_stop=position["initial_stop"],
+                    initial_stop_estimated=False, best_price=position["best_price"],
+                    opened_at=str(data.index[position["entry_index"]]),
+                )
+                management = assess_position(management_position, close, known_atr)
+                candidate = management.get("proposed_stop")
+                if candidate is not None:
+                    if position["side"] == "long" and position["stop"] < candidate < close:
+                        position["stop"] = float(candidate)
+                    elif position["side"] == "short" and close < candidate < position["stop"]:
+                        position["stop"] = float(candidate)
 
-    final_mark = float(close.iloc[-1])
-    final_equity = cash + (quantity * final_mark if side == "long" else
-                           quantity * (2 * entry - final_mark) if side == "short" else 0.0)
+            equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
+            continue
+
+        # The final row in this slice is deliberately treated as the forming
+        # candle by the strategy functions; all signals therefore use bars
+        # through i-1, just as the live scan does.
+        if i < 61:
+            equity_curve.append(cash)
+            continue
+        try:
+            _, ranked, _ = generate_ranked_candidates(
+                data.iloc[:i + 1], "BACKTEST",
+                regime=regime, volatility_regime=volatility_regime,
+                regime_confidence=regime_confidence,
+            )
+        except (ValueError, KeyError, TypeError):
+            ranked = []
+
+        selected = next((
+            signal for signal in ranked
+            if str(signal.side).lower() in allowed_sides
+            and (allowed is None or str(signal.strategy).upper() in allowed)
+        ), None)
+        if selected is None:
+            equity_curve.append(cash)
+            continue
+
+        signal_atr = float(atr(data.iloc[:i]).iloc[-1]) if i > 0 else float("nan")
+        if not math.isfinite(signal_atr) or signal_atr <= 0:
+            equity_curve.append(cash)
+            continue
+        adjusted, rejection = rebase_signal(selected, open_price, signal_atr, max_distance_atr=0.5)
+        if adjusted is None:
+            equity_curve.append(cash)
+            continue
+
+        entry = open_price * (1 + cost if adjusted.side == "long" else 1 - cost)
+        stop, target = float(adjusted.stop), float(adjusted.target)
+        if adjusted.side == "long" and not stop < entry < target:
+            equity_curve.append(cash)
+            continue
+        if adjusted.side == "short" and not target < entry < stop:
+            equity_curve.append(cash)
+            continue
+
+        equity = cash
+        decision = calculate_position_size(
+            equity, entry, stop, risk_fraction,
+            max_exposure=0.25, current_exposure=0.0,
+        )
+        if not decision.allowed:
+            equity_curve.append(cash)
+            continue
+        quantity = float(decision.quantity)
+        margin = quantity * entry
+        entry_fee = margin * fee_rate
+        if not all(math.isfinite(x) for x in (quantity, margin, entry_fee)) or quantity <= 0 or margin + entry_fee > cash:
+            equity_curve.append(cash)
+            continue
+
+        cash -= margin + entry_fee
+        total_fees += entry_fee
+        signal_time = str(data.index[i - 1])
+        position = {
+            "symbol": str(adjusted.symbol), "strategy": str(adjusted.strategy),
+            "side": str(adjusted.side), "entry": entry, "stop": stop,
+            "target": target, "initial_stop": stop, "best_price": entry,
+            "quantity": quantity, "margin": margin, "entry_fee": entry_fee,
+            "entry_index": i, "signal_time": signal_time,
+        }
+        equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
+
+    final_mark = float(data.close.iloc[-1])
+    final_equity = _mark_equity(cash, position, final_mark, fee_rate, cost)
     curve = pd.Series(equity_curve, dtype=float)
     returns = curve.pct_change().replace([float("inf"), -float("inf")], float("nan")).dropna()
     peak = curve.cummax() if len(curve) else pd.Series(dtype=float)
@@ -149,7 +269,7 @@ def run_backtest(frame, initial_balance=10000, fee_rate=.001, spread_bps=2,
     downside = returns[returns < 0]
     sharpe = _ratio(returns.mean(), returns.std(ddof=1)) if len(returns) > 1 else None
     sortino = _ratio(returns.mean(), downside.std(ddof=1)) if len(downside) > 1 else None
-    first_close = float(close.iloc[start_index])
+    first_close = float(data.close.iloc[start_index])
     buy_hold = (final_mark / first_close - 1) * 100 if first_close > 0 else 0.0
 
     return {
@@ -169,20 +289,29 @@ def run_backtest(frame, initial_balance=10000, fee_rate=.001, spread_bps=2,
         "bars_evaluated": len(equity_curve),
         "exposure_pct": round(active_bars / max(len(equity_curve), 1), 4),
         "total_fees": round(total_fees, 4),
-        "open_position_at_end": side is not None,
+        "open_position_at_end": position is not None,
         "equity_curve": [round(float(value), 2) for value in equity_curve],
         "trade_log": trades,
         "parameters": {
-            "fast_period": fast_period, "slow_period": slow_period,
-            "rsi_long_min": rsi_long_min, "rsi_long_max": rsi_long_max,
-            "rsi_short_min": rsi_short_min, "rsi_short_max": rsi_short_max,
-            "stop_atr": stop_atr, "reward_r": reward_r,
+            "engine": "shared_live_strategy_ensemble",
+            "long_only": bool(long_only),
+            "allowed_strategies": sorted(allowed) if allowed is not None else "all",
+            "regime": regime,
+            "volatility_regime": volatility_regime,
+            "regime_confidence": regime_confidence,
+            "risk_fraction": risk_fraction,
+            "legacy_ema_parameters_retained_for_api_compatibility": {
+                "fast_period": fast_period, "slow_period": slow_period,
+                "rsi_long_min": rsi_long_min, "rsi_long_max": rsi_long_max,
+                "rsi_short_min": rsi_short_min, "rsi_short_max": rsi_short_max,
+                "stop_atr": stop_atr, "reward_r": reward_r,
+            },
         },
         "cost_assumptions": {
             "fee_rate_per_side": fee_rate, "spread_bps_per_side": spread_bps,
             "slippage_bps_per_side": slippage_bps,
             "estimated_round_trip_cost_bps": round(2 * (fee_rate * 10000 + spread_bps + slippage_bps), 3),
         },
-        "execution_model": "Prior-completed-bar signal; next-bar close entry; OHLC intrabar stop/target; stop-first if both touched; gap-aware stop fills.",
-        "note": "Historical OHLCV estimate with configured fees, spread and slippage. Intrabar order is unknown; conservative stop-first handling is used. Not a forecast or execution guarantee.",
+        "execution_model": "Shared strategy ensemble; prior-completed-bar signals; next-bar open repricing with 0.5 ATR drift guard; shared position sizing; completed OHLC stop-first exits; shared break-even/trailing-stop management using prior completed ATR.",
+        "note": "Historical OHLCV estimate using shared Paper Trading signal, sizing and protection primitives. OHLC intrabar order is unknown; stop-first handling is conservative. Not a forecast or execution guarantee.",
     }
