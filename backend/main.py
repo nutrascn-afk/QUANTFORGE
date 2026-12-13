@@ -2077,7 +2077,8 @@ def close(symbol:str):
 def close_current(symbol:str):
     """Manually close a paper position only at a fresh completed one-minute quote."""
     with broker_lock:
-        if symbol not in broker.positions:
+        position_snapshot=broker.positions.get(symbol)
+        if position_snapshot is None:
             raise HTTPException(404,"No open paper position for this symbol.")
 
     price=None
@@ -2101,6 +2102,8 @@ def close_current(symbol:str):
         raise HTTPException(503,"No fresh market quote is available; manual close was not executed.")
 
     with broker_lock:
+        if broker.positions.get(symbol) is not position_snapshot:
+            raise HTTPException(409,"Paper position changed while fetching the quote; retry the manual close.")
         result=broker.close(symbol,price,"manual")
     if result.get("closed"):
         store.log("trade",result)
