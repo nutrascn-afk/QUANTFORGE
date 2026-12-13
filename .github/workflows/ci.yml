@@ -1,7 +1,7 @@
 name: QUANTFORGE CI - final scanner query validation
 on:
   push:
-    branches: [main, 'feature/**', 'quant/research-engine-consolidation']
+    branches: [main, 'feature/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
