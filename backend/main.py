@@ -724,10 +724,12 @@ def supervise_open_positions_once():
             # Stops/targets are still evaluated on every minute bar. Only the
             # trailing distance uses completed hourly ATR, never noisy 1m ATR.
             hourly_atr=None
+            hourly_atr_available_at=None
             try:
                 hourly=market_data.candles(snapshot.symbol,market_for_symbol(snapshot.symbol),"1h",300)
                 hourly_as_of=completed_bar_as_of(hourly)
                 if not market_data_freshness(hourly_as_of,"1h")["stale"]:
+                    hourly_atr_available_at=pd.Timestamp(hourly_as_of)
                     hourly_completed=hourly.iloc[:-1] if len(hourly)>1 else hourly
                     candidate_atr=float(atr(hourly_completed).iloc[-1])
                     if math.isfinite(candidate_atr) and candidate_atr>0:
@@ -766,7 +768,14 @@ def supervise_open_positions_once():
                             current.best_price=max(float(current.best_price or current.entry),favourable)
                         else:
                             current.best_price=min(float(current.best_price or current.entry),favourable)
-                        management=assess_position(current,price,hourly_atr)
+                        bar_time_utc=pd.Timestamp(bar_time)
+                        if bar_time_utc.tzinfo is None:
+                            bar_time_utc=bar_time_utc.tz_localize("UTC")
+                        # Do not apply a completed hourly ATR to minute bars
+                        # that occurred before that hourly value was knowable.
+                        bar_atr=(hourly_atr if hourly_atr_available_at is not None
+                                 and bar_time_utc >= hourly_atr_available_at else None)
+                        management=assess_position(current,price,bar_atr)
                         candidate=management.get("proposed_stop")
                         if candidate is not None:
                             tightened=broker.tighten_stop(snapshot.symbol,candidate,price)
