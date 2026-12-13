@@ -1,6 +1,6 @@
 # QUANTFORGE
 
-Motor cuantitativo de **paper trading exclusivamente**: escaneo de varios mercados, tres estrategias, backtesting, control de riesgo, memoria SQLite, dashboard web, noticias RSS, asesor IA opcional y control Telegram opcional.
+Motor cuantitativo de **paper trading exclusivamente**: escaneo de varios mercados, estrategias sistemáticas, backtesting, control de riesgo, persistencia SQLite/Supabase, dashboard web, noticias RSS, asesor IA opcional y control Telegram opcional.
 
 > **Seguridad:** no existe adaptador de órdenes reales. La aplicación exige `PAPER_MODE=true` y rechaza `LIVE_TRADING_ENABLED=true`. No introduzcas claves privadas de brokers. No hay promesa de rentabilidad.
 
@@ -9,8 +9,14 @@ Motor cuantitativo de **paper trading exclusivamente**: escaneo de varios mercad
 El panel y la API se sirven desde **el mismo servicio web**. No dependemos de GitHub Pages: Pages solo puede alojar archivos estáticos y no puede ejecutar el backend Python. La aplicación completa se despliega en Render usando el blueprint incluido.
 
 1. Abre [Deploy QUANTFORGE en Render](https://render.com/deploy?repo=https://github.com/nutrascn-afk/QUANTFORGE) e inicia sesión.
-2. Confirma el repositorio y crea el servicio. Render instala dependencias, genera automáticamente `API_ACCESS_TOKEN` y publica el backend junto al panel.
-3. En Render, abre el servicio `quantforge-api` y copia el valor de `API_ACCESS_TOKEN` en **Environment**.
+2. Antes del primer arranque, configura en el Blueprint/Environment las variables obligatorias:
+   - `SUPABASE_URL`: URL del proyecto Supabase dedicado a QUANTFORGE.
+   - `SUPABASE_SERVICE_ROLE_KEY`: Secret key del proyecto (solo backend; nunca en el frontend).
+   - `API_ACCESS_TOKEN`: secreto aleatorio de al menos 32 caracteres (Render puede generarlo).
+   - `PAPER_MODE=true`, `LIVE_TRADING_ENABLED=false` y `BOT_AUTORUN=true`.
+   - Si `AI_DAILY_REVIEW_ENABLED=true`, añade también `GEMINI_API_KEY`; si no vas a usar Gemini, establece `AI_DAILY_REVIEW_ENABLED=false`.
+3. Confirma el repositorio y crea el servicio. El backend valida estas variables al arrancar: si falta persistencia Supabase o una clave exigida por una integración habilitada, el proceso falla de forma explícita en lugar de operar con una cuenta efímera.
+4. En Render, abre el servicio `quantforge-api` y copia el valor de `API_ACCESS_TOKEN` en **Environment**.
 4. Abre la URL HTTPS del servicio en Safari del iPhone. Introduce el token en **Secure access** y pulsa **Unlock**.
 5. En Safari: Compartir → Añadir a favoritos (o Añadir a pantalla de inicio).
 
@@ -41,6 +47,7 @@ Abre `http://127.0.0.1:8000`; documentación API en `/docs`.
 - Tendencia: EMA 20/50 con filtro RSI.
 - Ruptura: Donchian 20 con confirmación de volumen.
 - Reversión: Bollinger y RSI extremo.
+- Momentum: ROC con alineación EMA 20/50 y confirmación RSI.
 - Tamaño por riesgo porcentual, stops ATR, límites de exposición, pérdida diaria y drawdown.
 - Comisión, spread y deslizamiento configurables. Solo se abren posiciones simuladas.
 
@@ -187,3 +194,18 @@ This combined release candidate is maintained as a single paper-only deployment 
 - `GET /api/ai/evaluation` reports committee completion and prospective forecast performance (directional accuracy, Brier score and calibration error). Each calibrated forecast is recorded once per completed candle and resolved against the exact future completed candle at its forecast horizon. Metrics remain provisional until enough paper outcomes accumulate.
 - AI confidence is discounted for missing calibration evidence, small holdout samples, high calibration error and model drift. Signal/forecast conflicts and committee disagreements are surfaced explicitly; conflicting candidates are not labelled as opportunities.
 - No AI component can override PaperBroker controls, promote strategies automatically, or execute live orders. All recommendations remain paper-only and require human review.
+
+
+## Configuración mínima para desplegar
+
+Copia `.env.example` y completa como mínimo:
+```dotenv
+PAPER_MODE=true
+LIVE_TRADING_ENABLED=false
+BOT_AUTORUN=true
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=YOUR_SUPABASE_SECRET_KEY
+API_ACCESS_TOKEN=GENERATE_A_RANDOM_SECRET_AT_LEAST_32_CHARS
+AI_DAILY_REVIEW_ENABLED=false
+```
+Si activas `AI_DAILY_REVIEW_ENABLED=true`, configura además `GEMINI_API_KEY`. No subas el archivo `.env` ni secretos a GitHub. Render Free puede suspenderse; Supabase es necesario para restaurar el estado de Paper Trading de forma durable.
