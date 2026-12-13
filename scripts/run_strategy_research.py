@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Read-only, chronological 1m-execution research for QUANTFORGE Paper strategies.
+
+The training segment selects a configuration. The untouched chronological
+holdout only evaluates that selected configuration; it never changes selection.
+No broker, account, order, or Paper balance is accessed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from backend.market import MarketData
+from backend.backtest import run_intrabar_backtest
+
+
+STRATEGY_FILTERS = {
+    "all": None,
+    "trend": ["TREND_EMA_RSI"],
+    "breakout": ["DONCHIAN_BREAKOUT"],
+    "mean_reversion": ["MEAN_REVERSION_BB_RSI"],
+    "momentum": ["MOMENTUM_ROC_EMA"],
+}
+TIMEFRAMES = {"1h": pd.Timedelta(hours=1), "4h": pd.Timedelta(hours=4),
+              "1d": pd.Timedelta(days=1)}
+
+
+def fetch_history(market_data, symbol, timeframe, start, end, max_bars=50000):
+    """Fetch bounded CCXT history in advancing chunks; never invent missing bars."""
+    chunks = []
+    cursor = pd.Timestamp(start)
+    end = pd.Timestamp(end)
+    step = pd.Timedelta(minutes=1) if timeframe == "1m" else {
+        "1h": pd.Timedelta(hours=1), "4h": pd.Timedelta(hours=4),
+        "1d": pd.Timedelta(days=1),
+    }[timeframe]
+    for _ in range(100):
+        frame = market_data.candles_since(
+            symbol, "crypto", timeframe, since=cursor, until=end, max_bars=max_bars
+        )
+        if frame is None or frame.empty:
+            break
+        chunks.append(frame)
+        next_cursor = pd.Timestamp(frame.index[-1]) + step
+        if next_cursor <= cursor or next_cursor > end:
+            break
+        cursor = next_cursor
+        if len(frame) < max_bars:
+            # The provider may have exhausted its history. One final request
+            # from the next timestamp distinguishes exhaustion from pagination.
+            probe = market_data.candles_since(
+                symbol, "crypto", timeframe, since=cursor, until=end, max_bars=60
+            )
+            if probe is None or probe.empty:
+                break
+            chunks.append(probe)
+            cursor = pd.Timestamp(probe.index[-1]) + step
+    if not chunks:
+        raise RuntimeError(f"No {timeframe} history returned for {symbol}.")
+    result = pd.concat(chunks).sort_index()
+    result = result[~result.index.duplicated(keep="last")]
+    result = result.loc[(result.index >= start) & (result.index <= end)]
+    if result.empty:
+        raise RuntimeError(f"No usable {timeframe} history returned for {symbol}.")
+    result.attrs["provider"] = chunks[0].attrs.get("provider", "CCXT")
+    return result
+
+
+def training_score(metrics):
+    """Pre-declared selection objective; holdout metrics are never an input."""
+    if metrics["trades"] < 10:
+        return None
+    pf = metrics.get("profit_factor")
+    if pf is None or not math.isfinite(float(pf)):
+        return None
+    # Net return less a 1:1 percentage-point penalty for maximum drawdown.
+    # This is a ranking convention, not a promise or a profit-maximizing claim.
+    return round(float(metrics["return_pct"]) - 100 * float(metrics["max_drawdown"]), 6)
+
+
+def run(args):
+    os.environ["CRYPTO_EXCHANGE"] = args.exchange
+    market_data = MarketData()
+    end = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=1)
+    start = end - pd.Timedelta(days=args.days)
+    minute = fetch_history(market_data, args.symbol, "1m", start, end)
+    minute = minute.loc[~minute.index.duplicated(keep="last")].sort_index()
+    expected_minutes = pd.date_range(minute.index[0], minute.index[-1], freq="min")
+    missing = expected_minutes.difference(minute.index)
+    if len(missing):
+        raise RuntimeError(
+            f"Minute tape is incomplete: {len(missing)} missing bars; refusing to research on gaps."
+        )
+
+    reports = []
+    for timeframe, duration in TIMEFRAMES.items():
+        signal = fetch_history(market_data, args.symbol, timeframe, start, end)
+        # Exclude the currently-forming higher-timeframe candle.
+        completed_boundary = end.floor(duration)
+        signal = signal.loc[signal.index < completed_boundary]
+        signal = signal.loc[signal.index >= minute.index[0]]
+        if len(signal) < 90:
+            reports.append({
+                "timeframe": timeframe, "status": "insufficient_history",
+                "signal_bars": len(signal), "required_minimum": 90,
+                "note": "No strategy selected; the sample is too short for a meaningful chronological split.",
+            })
+            continue
+
+        split = int(len(signal) * 0.70)
+        if split < 63 or len(signal) - split < 30:
+            reports.append({
+                "timeframe": timeframe, "status": "insufficient_train_or_holdout",
+                "signal_bars": len(signal), "training_bars": split,
+                "holdout_bars": len(signal) - split,
+            })
+            continue
+
+        train_signal = signal.iloc[:split]
+        train_end = pd.Timestamp(train_signal.index[-1]) + duration
+        train_minute = minute.loc[minute.index < train_end]
+        configurations = []
+        for filter_name, allowed in STRATEGY_FILTERS.items():
+            for long_only in (True, False):
+                for trailing in (True, False):
+                    metrics = run_intrabar_backtest(
+                        train_signal, train_minute, timeframe,
+                        symbol=args.symbol, market="crypto",
+                        fee_rate=args.fee_rate, spread_bps=args.spread_bps,
+                        slippage_bps=args.slippage_bps, risk_fraction=args.risk_fraction,
+                        long_only=long_only, allowed_strategies=allowed,
+                        trailing_enabled=trailing,
+                    )
+                    configurations.append({
+                        "id": f"{filter_name}|{'long_only' if long_only else 'long_short'}|"
+                              f"{'trailing' if trailing else 'fixed_exit'}",
+                        "strategy_filter": filter_name,
+                        "long_only": long_only,
+                        "trailing_enabled": trailing,
+                        "training": metrics,
+                        "training_score": training_score(metrics),
+                    })
+
+        eligible = [item for item in configurations if item["training_score"] is not None]
+        eligible.sort(key=lambda item: item["training_score"], reverse=True)
+        if not eligible:
+            reports.append({
+                "timeframe": timeframe, "status": "no_training_candidate",
+                "signal_bars": len(signal), "training_bars": split,
+                "holdout_bars": len(signal) - split,
+                "configurations": configurations,
+                "note": "No configuration produced at least 10 trades with a finite profit factor in training.",
+            })
+            continue
+
+        # Selection is frozen before any holdout result is computed.
+        selected = eligible[0]
+        holdout = run_intrabar_backtest(
+            signal, minute, timeframe, symbol=args.symbol, market="crypto",
+            fee_rate=args.fee_rate, spread_bps=args.spread_bps,
+            slippage_bps=args.slippage_bps, risk_fraction=args.risk_fraction,
+            long_only=selected["long_only"],
+            allowed_strategies=STRATEGY_FILTERS[selected["strategy_filter"]],
+            trailing_enabled=selected["trailing_enabled"],
+            evaluation_start=split,
+        )
+        validation = (
+            "positive_out_of_sample"
+            if holdout["trades"] >= 10 and holdout["return_pct"] > 0
+               and (holdout["profit_factor"] or 0) > 1
+            else "not_validated"
+        )
+        reports.append({
+            "timeframe": timeframe, "status": "complete",
+            "signal_bars": len(signal), "training_bars": split,
+            "holdout_bars": len(signal) - split,
+            "selected_on_training_only": selected["id"],
+            "training_score": selected["training_score"],
+            "training_metrics": selected["training"],
+            "out_of_sample_metrics": holdout,
+            "validation": validation,
+            "all_configurations": configurations,
+            "selection_policy": "Maximize training net return percentage minus 100 times training max drawdown; require >=10 training trades and finite profit factor. No holdout metric participates in selection.",
+        })
+
+    completed = [item for item in reports if item.get("status") == "complete"]
+    validated = [item for item in completed if item.get("validation") == "positive_out_of_sample"]
+    report = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "mode": "read-only research; paper-only; no orders or account access",
+        "symbol": args.symbol, "market": "crypto", "exchange": args.exchange,
+        "data_provider": minute.attrs.get("provider", "CCXT"),
+        "requested_days": args.days,
+        "minute_bars": len(minute),
+        "minute_start": str(minute.index[0]), "minute_end": str(minute.index[-1]),
+        "minute_gaps": len(missing),
+        "cost_assumptions": {
+            "fee_rate_per_side": args.fee_rate,
+            "spread_bps": args.spread_bps,
+            "slippage_bps": args.slippage_bps,
+            "risk_fraction": args.risk_fraction,
+            "max_daily_loss": 0.03, "max_drawdown": 0.10,
+        },
+        "timeframe_results": reports,
+        "overall_conclusion": (
+            "At least one training-selected configuration was positive on the untouched holdout."
+            if validated else
+            "No configuration has sufficient positive out-of-sample evidence to recommend. Keep the existing strategy and risk limits unchanged."
+        ),
+        "promotion": "None. Research does not alter live/Paper routing or risk limits.",
+    }
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    print(json.dumps({
+        "output": str(output), "minute_bars": len(minute),
+        "timeframes": [{
+            "timeframe": item["timeframe"], "status": item["status"],
+            "selected": item.get("selected_on_training_only"),
+            "validation": item.get("validation"),
+            "training_return_pct": item.get("training_metrics", {}).get("return_pct"),
+            "out_of_sample_return_pct": item.get("out_of_sample_metrics", {}).get("return_pct"),
+        } for item in reports],
+        "overall_conclusion": report["overall_conclusion"],
+    }, indent=2))
+    if not completed:
+        raise RuntimeError("No timeframe produced a completed train/holdout research result.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exchange", default="binance")
+    parser.add_argument("--symbol", default="BTC/USDT")
+    parser.add_argument("--days", type=int, default=180)
+    parser.add_argument("--output", default="artifacts/strategy-research.json")
+    parser.add_argument("--fee-rate", type=float, default=0.001)
+    parser.add_argument("--spread-bps", type=float, default=2.0)
+    parser.add_argument("--slippage-bps", type=float, default=3.0)
+    parser.add_argument("--risk-fraction", type=float, default=0.005)
+    args = parser.parse_args()
+    if not 90 <= args.days <= 365:
+        parser.error("--days must be between 90 and 365.")
+    if not 0 < args.risk_fraction <= 0.1:
+        parser.error("--risk-fraction must be greater than 0 and no more than 0.1.")
+    run(args)
+
+
+if __name__ == "__main__":
+    main()
