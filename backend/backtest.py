@@ -253,7 +253,37 @@ def run_backtest(
             "quantity": quantity, "margin": margin, "entry_fee": entry_fee,
             "entry_index": i, "signal_time": signal_time,
         }
-        equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
+        # The next-bar open is the simulated fill. Conservatively inspect the
+        # remainder of that same OHLC bar for a stop/target touch rather than
+        # granting the new position an unearned one-bar grace period.
+        active_bars += 1
+        entry_bar_exit = resolve_exit(
+            SimpleNamespace(side=position["side"], stop=position["stop"], target=position["target"]),
+            open_price, high, low,
+        )
+        if entry_bar_exit.get("status") == "exit":
+            raw_exit = float(entry_bar_exit["price"])
+            exit_price = raw_exit * (1 - cost if position["side"] == "long" else 1 + cost)
+            direction = 1 if position["side"] == "long" else -1
+            gross = (exit_price - position["entry"]) * position["quantity"] * direction
+            exit_fee = abs(exit_price * position["quantity"]) * fee_rate
+            net = gross - position["entry_fee"] - exit_fee
+            cash += position["margin"] + gross - exit_fee
+            total_fees += exit_fee
+            trades.append({
+                "symbol": position["symbol"], "strategy": position["strategy"],
+                "side": position["side"], "entry": position["entry"],
+                "exit": exit_price, "quantity": position["quantity"],
+                "pnl": net, "gross_pnl": gross,
+                "fees": position["entry_fee"] + exit_fee,
+                "exit_reason": entry_bar_exit["reason"], "bars_held": 0,
+                "signal_time": position["signal_time"],
+                "entry_time": str(data.index[i]), "exit_time": str(data.index[i]),
+            })
+            position = None
+            equity_curve.append(cash)
+        else:
+            equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
 
     final_mark = float(data.close.iloc[-1])
     final_equity = _mark_equity(cash, position, final_mark, fee_rate, cost)
