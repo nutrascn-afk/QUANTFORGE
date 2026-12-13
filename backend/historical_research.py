@@ -30,7 +30,7 @@ def _fetch_history(symbol: str, market: str):
     ticker = _provider_symbol(symbol, market)
     frame = yf.Ticker(ticker).history(
         start=START_DATE, end=END_DATE, interval="1d",
-        auto_adjust=True, actions=False, repair=True, raise_errors=True,
+        auto_adjust=True, actions=False, repair=True,
     )
     if frame is None or frame.empty:
         raise ValueError("El proveedor no devolvió histórico diario.")
@@ -43,7 +43,7 @@ def _fetch_history(symbol: str, market: str):
     frame = frame[["open", "high", "low", "close", "volume"]].copy()
     frame.index = pd.to_datetime(frame.index, utc=True)
     frame = frame[~frame.index.duplicated(keep="last")].sort_index()
-    frame = frame.replace([float("inf"), float("-inf")], pd.NA).dropna(subset=["open", "high", "low", "close"])
+    frame = frame.replace([float("inf"), float("-inf")], float("nan")).dropna(subset=["open", "high", "low", "close"])
     frame = frame[(frame[["open", "high", "low", "close"]] > 0).all(axis=1)]
     if len(frame) < 120:
         raise ValueError(f"Histórico insuficiente: {len(frame)} velas diarias; mínimo 120.")
@@ -201,11 +201,16 @@ def _run(universe, settings_snapshot):
     market_summary = []
     for market in universe:
         rows = [row for row in asset_rows if row["market"] == market]
+        valid_rows = [row for row in rows if row["status"] == "complete"]
         market_summary.append({
             "market": market, "requested": len(universe[market]),
-            "completed": sum(row["status"] == "complete" for row in rows),
+            "completed": len(valid_rows),
             "failed": sum(row["status"] != "complete" for row in rows),
-            "trades": sum(int(row.get("trades", 0)) for row in rows),
+            "trades": sum(int(row.get("trades", 0)) for row in valid_rows),
+            "average_return_pct": round(sum(float(row.get("return_pct", 0)) for row in valid_rows) / len(valid_rows), 3) if valid_rows else None,
+            "average_cagr_pct": round(sum(float(row.get("cagr_pct", 0)) for row in valid_rows) / len(valid_rows), 3) if valid_rows else None,
+            "average_max_drawdown_pct": round(sum(float(row.get("max_drawdown_pct", 0)) for row in valid_rows) / len(valid_rows), 3) if valid_rows else None,
+            "total_fees": round(sum(float(row.get("fees") or 0) for row in valid_rows), 2),
         })
     return {
         "status": "complete", "period": {"start": START_DATE, "end": "2026-12-13"},
@@ -229,6 +234,7 @@ def _run(universe, settings_snapshot):
             "buy_hold_benchmark": _metrics(oos_benchmark_equity),
         },
         "trades": trade_count, "markets": market_summary,
+        "total_fees": round(sum(float(row.get("fees") or 0) for row in asset_rows if row["status"] == "complete"), 2),
         "assets": sorted(asset_rows, key=lambda row: (row["status"] != "complete",
                                                         -float(row.get("return_pct", -1e9))), reverse=False),
         "errors": errors[:200], "equity_curve": chart,
@@ -238,6 +244,7 @@ def _run(universe, settings_snapshot):
             "La prueba usa velas diarias; no reproduce ejecución intradía, colas, impacto de mercado ni financiación.",
             "El universo actual no corrige sesgo de supervivencia de acciones/índices.",
             "Las curvas por activo son independientes; la cartera agregada usa retornos diarios equiponderados.",
+            "La cifra de capital es una unidad de cuenta normalizada: no se convierten divisas ni se modela financiación entre monedas."
             "El holdout 70/30 es una validación cronológica simple, no un walk-forward con reajuste ni prueba de ejecución intradía.",
             "Resultados históricos no predicen rentabilidad futura."
         ],
