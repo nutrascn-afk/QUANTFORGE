@@ -86,9 +86,14 @@ def test_archive_reset_rolls_back_if_new_state_cannot_be_saved(monkeypatch):
             return main.broker.export_state()
 
     monkeypatch.setattr(main, "cloud_store", FakeCloud())
-    monkeypatch.setattr(main, "persist_broker_state", lambda: False)
+    persist_calls = []
+    def persist_once_fails_then_rolls_back():
+        persist_calls.append(True)
+        return len(persist_calls) >= 2
+    monkeypatch.setattr(main, "persist_broker_state", persist_once_fails_then_rolls_back)
     response = post_archive_reset()
 
     assert response.status_code == 503
+    assert len(persist_calls) == 2
     assert main.broker is original_broker
     assert main.broker.export_state() == before
