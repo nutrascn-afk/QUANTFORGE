@@ -20,7 +20,8 @@ from .engine import (
     resolve_exit,
 )
 from .position_intelligence import assess_position
-from .quant_research import volatility_forecast, risk_throttle
+from .quant_research import volatility_forecast, risk_throttle, black_swan_risk
+from .specialists import market_regime, anomaly_detection
 
 
 def _finite_parameter(name, value, low, high, *, inclusive_low=True):
@@ -68,7 +69,7 @@ def run_backtest(
     *,
     long_only=False,
     allowed_strategies=None,
-    regime="unknown",
+    regime="auto",
     volatility_regime="auto",
     regime_confidence=0.0,
     trailing_atr_frame=None,
@@ -198,7 +199,8 @@ def run_backtest(
             continue
         risk_analysis_failed = False
         try:
-            forecast = volatility_forecast(data.iloc[:i + 1])
+            completed_window = data.iloc[:i + 1]
+            forecast = volatility_forecast(completed_window)
             current_volatility_regime = (
                 volatility_regime if volatility_regime != "auto"
                 else forecast.get("volatility_regime", "stable")
@@ -207,10 +209,17 @@ def run_backtest(
                 **forecast,
                 "volatility_regime": current_volatility_regime,
             }
+            regime_report = market_regime(completed_window) if regime == "auto" else {
+                "regime": regime, "confidence": regime_confidence,
+            }
+            current_regime = regime_report.get("regime", "unknown")
+            current_regime_confidence = float(regime_report.get("confidence", 0.0) or 0.0)
+            anomaly_context = anomaly_detection(completed_window)
+            black_swan_context = black_swan_risk(anomaly_context, {"risk_headlines": []})
             _, ranked, _ = generate_ranked_candidates(
-                data.iloc[:i + 1], symbol,
-                regime=regime, volatility_regime=current_volatility_regime,
-                regime_confidence=regime_confidence,
+                completed_window, symbol,
+                regime=current_regime, volatility_regime=current_volatility_regime,
+                regime_confidence=current_regime_confidence,
             )
         except (ValueError, KeyError, TypeError):
             # Missing/invalid risk context must never be treated as a stable
@@ -218,12 +227,16 @@ def run_backtest(
             risk_analysis_failed = True
             volatility_context = {"status": "error", "volatility_regime": "unknown"}
             current_volatility_regime = "unknown"
+            current_regime = "unknown"
+            current_regime_confidence = 0.0
+            anomaly_context = {"status": "error", "anomaly": True}
+            black_swan_context = {"level": "elevated"}
             ranked = []
 
         throttle = risk_throttle(
             volatility_context,
-            anomaly={"anomaly": risk_analysis_failed},
-            black_swan={"level": "normal"},
+            anomaly={"anomaly": risk_analysis_failed or bool(anomaly_context.get("anomaly"))},
+            black_swan=black_swan_context,
             trade_history=trades,
             now=data.index[i].to_pydatetime() if hasattr(data.index[i], "to_pydatetime") else data.index[i],
         )
