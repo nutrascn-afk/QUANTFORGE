@@ -90,12 +90,12 @@ class MarketData:
             self._record_failure(exc)
             raise
 
-    def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown"):
+    def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown", min_bars=60):
         frame = frame.copy()
         frame.index = pd.to_datetime(frame.index, utc=True)
         if resample_4h:
             frame = _resample_ohlcv(frame, timeframe)
-        result = validate_ohlcv(frame).tail(limit)
+        result = validate_ohlcv(frame, min_bars=min_bars).tail(limit)
         result.attrs["provider"] = provider
         return result
 
@@ -296,4 +296,4 @@ class MarketData:
                              columns=["timestamp", "open", "high", "low", "close", "volume"])
         frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
         frame = frame.sort_values("timestamp").set_index("timestamp")
-        return self._finalize(frame, timeframe, max_bars, provider=f"CCXT/{exchange_id}")
+        return self._finalize(frame, timeframe, max_bars, provider=f"CCXT/{exchange_id}", min_bars=1)
