@@ -1,32 +1,44 @@
-> **SUPERSEDED / INVALIDATED — do not use these results.** A subsequent audit found that the intrabar engine included the forming higher-timeframe signal candle in regime/volatility context during this run. The look-ahead was fixed in commit `38f80b6965b041f3580b9f9aac11b6d29ca33dbd`. A corrected research run must replace this report before any strategy conclusion is accepted.
+# QUANTFORGE — Corrected historical walk-forward research
 
-# QUANTFORGE — Historical walk-forward research
+<badge>Correction validated</badge>
 
-**Run:** GitHub Actions `49136893422`  
-**Artifact:** `quantforge-strategy-research` (SHA-256 `94bcb673810d3e10f1685f1e06b7d3c11b216030eb9cd026edbd6abfef62eddf`)  
+**Run:** GitHub Actions `49141064635`  
+**Artifact:** `quantforge-strategy-research` (artifact ID `16687887354`)  
+**Artifact ZIP SHA-256:** `01fd8ceed19bc7bd0ea63f5968d1c4a514d418c27a9012e2a7e6f1abd2ef4d4b`  
+**JSON SHA-256:** `3126e635dd4e7ad3a59f63886722df5ad1420ece6743fbf429b506ad2fab7f26`  
 **Data source:** CCXT / Coinbase Exchange, BTC/USD  
-**Window:** 2026-06-16 16:53 UTC to 2026-12-13 16:53 UTC (180 days requested)  
+**Window:** 2026-06-16 17:31 UTC to 2026-12-13 17:31 UTC (180 days requested)  
 **Execution data:** 259,201 one-minute bars; 0 detected missing-minute gaps  
 **Split:** chronological 70% training / 30% untouched holdout  
 **Estimated costs:** 0.10% fee per side, 2 bps spread, 3 bps slippage  
-**Risk settings in the experiment:** 0.5% nominal risk fraction, 3% daily loss limit, 10% max drawdown. No production risk limits were changed.
+**Risk settings in the experiment:** 0.5% nominal risk fraction, 3% daily loss limit, 10% maximum drawdown. No production risk limits were changed.
 
-## Method
+## Method and validity
 
-The runner compared 1h, 4h and 1d signal timeframes; strategy-family filters; long-only vs. long/short; and fixed exits vs. trailing exits. Higher-timeframe candidates were executed against 1m bars. Candidate selection used training data only, with the predeclared score penalizing drawdown and requiring at least 10 training trades and a finite profit factor. Holdout metrics were not used for selection.
+The corrected run uses the fixed intrabar engine. Signals are generated from completed higher-timeframe bars only; execution and stop/target supervision use the one-minute tape. The trailing ATR input is based on completed hourly bars. The run compared 1h, 4h and 1d signal timeframes, strategy-family filters, long-only vs. long/short, and fixed vs. trailing exits.
+
+Candidate selection used training data only. The predeclared score penalizes maximum drawdown and requires at least 10 training trades and a finite profit factor. The selected configuration was frozen before its untouched holdout was evaluated. Holdout metrics were not used for selection.
+
+This is read-only Paper research: no broker, account, order, Paper balance, or production risk setting was accessed or changed.
 
 ## Results
 
-| Signal timeframe | Selected on training only | Training return | Training trades | Training profit factor | Untouched holdout return | Holdout trades | Holdout profit factor | Outcome |
-|---|---|---:|---:|---:|---:|---:|---:|---|
-| 1h | Momentum, long-only, trailing | +1.7983% | 16 | 1.8882 | -1.2620% | 8 | 0.5049 | Failed OOS |
-| 4h | Mean reversion, long/short, trailing | +1.8923% | 11 | 2.7730 | -1.4345% | 4 | 0.0000 | Failed OOS |
-| 1d | No eligible configuration | — | — | — | — | — | — | Fewer than 10 training trades for every configuration |
+| Signal timeframe | Selected on training only | Training return | Training trades | Training PF | Training max DD | Untouched holdout return | Holdout trades | Holdout PF | Holdout max DD | Outcome |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1h | Momentum, long-only, trailing | +1.0256% | 17 | 1.4712 | 1.3803% | -2.3857% | 10 | 0.2346 | 3.0675% | Failed OOS |
+| 4h | Momentum, long-only, trailing | -0.8180% | 13 | 0.6512 | 1.8322% | -0.5610% | 1 | 0.0000 | 0.5652% | Failed OOS; insufficient holdout trades |
+| 1d | No eligible configuration | — | — | — | — | — | — | — | — | No training candidate |
 
-The 4h training selection had a 0.8841% maximum drawdown and 11 trades; the holdout had 1.9191% maximum drawdown and four losing trades. The 1h training selection had a 1.5237% maximum drawdown; its holdout had a 2.1100% maximum drawdown.
+The 1h training selection produced a positive return, but its untouched holdout lost 2.3857%, with only 20% winners and a 0.2346 profit factor. The 4h selection was already negative in training and produced only one holdout trade. For 1d, no configuration produced at least 10 training trades with a finite profit factor.
+
+The global training-only winner was 1h / `momentum|long_only|trailing`, with a training score of -0.3547. It did **not** pass the predeclared holdout checks.
 
 ## Decision
 
-**No configuration passed the predeclared out-of-sample checks. Do not change the active strategy, enable a candidate, or increase risk.** The positive training returns did not persist in the untouched holdout. The holdout samples are also too small (8 and 4 trades) to support a robust conclusion or satisfy the 30-trade review threshold. This is a negative/insufficient result, not evidence of improved profitability.
+<badge color="warning">No strategy promotion</badge>
 
-The complete JSON artifact contains every tested configuration, trade log, and detailed metrics. Historical OHLCV replay cannot guarantee fills or model queue position, market impact, financing, or all real-world execution effects.
+**No configuration passed the predeclared out-of-sample checks. Do not change the active strategy, enable a research candidate, or increase risk.** Keep the current Paper strategy and production risk limits unchanged.
+
+The positive 1h training result did not persist in the untouched holdout. The holdout samples are too small to support a robust profitability claim, especially for 4h and 1d. This is a negative/insufficient result, not evidence of improved profitability.
+
+The complete JSON artifact contains every tested configuration, trade log, and detailed metrics. Historical OHLCV replay cannot guarantee fills or fully reproduce queue position, market impact, financing, or all real-world execution effects.
