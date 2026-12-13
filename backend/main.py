@@ -2005,17 +2005,21 @@ def unlock_drawdown(acknowledge: bool = Query(default=False)):
     """Explicit, authenticated drawdown-lock release after a flat-account recovery."""
     if not acknowledge:
         raise HTTPException(400, "Set acknowledge=true to explicitly confirm drawdown-lock review.")
-    with broker_lock:
-        previous_state = broker.export_state()
-        result = broker.release_drawdown_lock(acknowledged=True)
-        if not result.get("released"):
-            raise HTTPException(409, result.get("reason", "Drawdown lock cannot be released."))
-    if not persist_broker_state():
+    if not scan_lock.acquire(blocking=False):
+        raise HTTPException(409, "A market scan is active; retry the risk-lock release after it finishes.")
+    try:
         with broker_lock:
-            broker.restore_state(previous_state)
-        raise HTTPException(503, "Risk-lock release was not persisted; the drawdown lock remains active.")
-    store.log("risk_lock_release", result)
-    return result
+            previous_state = broker.export_state()
+            result = broker.release_drawdown_lock(acknowledged=True)
+            if not result.get("released"):
+                raise HTTPException(409, result.get("reason", "Drawdown lock cannot be released."))
+            if not persist_broker_state():
+                broker.restore_state(previous_state)
+                raise HTTPException(503, "Risk-lock release was not persisted; the drawdown lock remains active.")
+        store.log("risk_lock_release", result)
+        return result
+    finally:
+        scan_lock.release()
 
 @app.post("/api/paper/archive-reset")
 def archive_reset_paper_account(acknowledge: bool = Query(default=False)):
