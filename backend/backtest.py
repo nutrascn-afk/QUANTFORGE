@@ -20,6 +20,7 @@ from .engine import (
     resolve_exit,
 )
 from .position_intelligence import assess_position
+from .quant_research import volatility_forecast, risk_throttle
 
 
 def _finite_parameter(name, value, low, high, *, inclusive_low=True):
@@ -68,7 +69,7 @@ def run_backtest(
     long_only=False,
     allowed_strategies=None,
     regime="unknown",
-    volatility_regime="stable",
+    volatility_regime="auto",
     regime_confidence=0.0,
     trailing_atr_frame=None,
     symbol="BACKTEST",
@@ -194,13 +195,36 @@ def run_backtest(
             equity_curve.append(cash)
             continue
         try:
+            forecast = volatility_forecast(data.iloc[:i + 1])
+            current_volatility_regime = (
+                volatility_regime if volatility_regime != "auto"
+                else forecast.get("volatility_regime", "stable")
+            )
+            volatility_context = {
+                **forecast,
+                "volatility_regime": current_volatility_regime,
+            }
             _, ranked, _ = generate_ranked_candidates(
                 data.iloc[:i + 1], symbol,
-                regime=regime, volatility_regime=volatility_regime,
+                regime=regime, volatility_regime=current_volatility_regime,
                 regime_confidence=regime_confidence,
             )
         except (ValueError, KeyError, TypeError):
+            volatility_context = {"status": "insufficient_data", "volatility_regime": "stable"}
+            current_volatility_regime = "stable"
             ranked = []
+
+        throttle = risk_throttle(
+            volatility_context,
+            anomaly={"anomaly": False},
+            black_swan={"level": "normal"},
+            trade_history=trades,
+            now=data.index[i].to_pydatetime() if hasattr(data.index[i], "to_pydatetime") else data.index[i],
+        )
+        risk_multiplier = min(1.0, max(0.0, float(throttle.get("risk_multiplier", 0.0))))
+        if risk_multiplier <= 0:
+            equity_curve.append(cash)
+            continue
 
         selected = next((
             signal for signal in ranked
@@ -328,7 +352,7 @@ def run_backtest(
             "long_only": bool(long_only),
             "allowed_strategies": sorted(allowed) if allowed is not None else "all",
             "regime": regime,
-            "volatility_regime": volatility_regime,
+            "volatility_regime": volatility_regime,\n            "risk_throttle": "shared risk_throttle with historical clock and closed-trade streak",
             "regime_confidence": regime_confidence,
             "risk_fraction": risk_fraction,
             "legacy_ema_parameters_retained_for_api_compatibility": {
