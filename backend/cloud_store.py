@@ -164,3 +164,41 @@ class SupabasePersistence:
                 "last_saved_at": self.last_saved_at, "last_error": self.last_error,
                 "last_state_error": self.last_state_error,
                 "last_event_error": self.last_event_error}
+
+    def archive_paper_account(self, snapshot, archive_id=None):
+        """Durably archive the complete PaperBroker snapshot before any reset.
+
+        The archive is stored as an immutable event row in quantforge_events.
+        Read-after-write verification is required; a successful HTTP status alone
+        is not treated as proof that the snapshot is safely archived.
+        """
+        if not self.enabled:
+            raise RuntimeError("Supabase persistence is required to archive the Paper account.")
+        archive_id = archive_id or str(uuid.uuid4())
+        archived_at = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "archive_id": archive_id,
+            "archived_at": archived_at,
+            "format": "quantforge-paper-account-v1",
+            "broker_snapshot": snapshot,
+        }
+        self._request(
+            "POST", "quantforge_events",
+            headers={"Prefer": "return=representation"},
+            json={"event_key": f"paper-archive:{archive_id}", "ts": archived_at,
+                  "kind": "paper_account_archive", "payload": payload},
+        )
+        response = self._request(
+            "GET", "quantforge_events",
+            params={"event_key": f"eq.paper-archive:{archive_id}",
+                    "kind": "eq.paper_account_archive", "select": "event_key,kind,payload",
+                    "limit": "1"},
+        )
+        rows = response.json()
+        if not rows or rows[0].get("event_key") != f"paper-archive:{archive_id}":
+            raise RuntimeError("Paper account archive could not be verified after writing.")
+        stored = rows[0].get("payload") or {}
+        if stored.get("archive_id") != archive_id or stored.get("broker_snapshot") != snapshot:
+            raise RuntimeError("Paper account archive verification did not match the source snapshot.")
+        return {"archive_id": archive_id, "archived_at": archived_at,
+                "verified": True, "snapshot_version": snapshot.get("version")}
