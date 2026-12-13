@@ -37,7 +37,7 @@ The global training-only winner was 1h / `momentum|long_only|trailing`, with a t
 
 **Decision: No strategy promotion**
 
-**No configuration passed the predeclared out-of-sample checks. Do not change the active strategy, enable a research candidate, or increase risk.** Keep the current Paper strategy and production risk limits unchanged.
+**No training-selected winner passed the predeclared out-of-sample checks. Do not change the active strategy, enable a research candidate, or increase risk.** Unselected configurations were not tested on the holdout, by design, to avoid holdout fishing. Keep the current Paper strategy and production risk limits unchanged.
 
 The positive 1h training result did not persist in the untouched holdout. The holdout samples are too small to support a robust profitability claim, especially for 4h and 1d. This is a negative/insufficient result, not evidence of improved profitability.
 
