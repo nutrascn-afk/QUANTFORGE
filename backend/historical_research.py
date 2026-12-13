@@ -125,6 +125,7 @@ def _run(universe, settings_snapshot):
                 "max_daily_loss": settings_snapshot["max_daily_loss"],
                 "max_drawdown": settings_snapshot["max_drawdown"],
                 "symbol": symbol,
+                "include_equity_curve": True,
             }
             result = run_backtest(frame, **common)
             curve = _curve_from_result(frame, result)
