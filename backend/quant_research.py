@@ -1,6 +1,7 @@
 """Deterministic quantitative research helpers. These are estimates, not predictions."""
 from __future__ import annotations
 import math
+from datetime import datetime, timezone, timedelta
 import pandas as pd
 
 def _num(value, default=0.0):
@@ -227,10 +228,23 @@ def risk_throttle(volatility, anomaly=None, black_swan=None, trade_history=None)
         else:
             break
     if streak>=5:
-        return {"status":"blocked","risk_multiplier":0.0,
-                "reason":"Five consecutive closed losses; new entries blocked pending recovery.",
-                "loss_streak":streak}
-    if streak>=3:
+        latest=list(trade_history or [])[-1] if trade_history else {}
+        closed_at=latest.get("closed_at") if isinstance(latest,dict) else None
+        try:
+            last_loss=datetime.fromisoformat(str(closed_at).replace("Z","+00:00"))
+            if last_loss.tzinfo is None:
+                last_loss=last_loss.replace(tzinfo=timezone.utc)
+            cooldown_remaining=timedelta(hours=24)-(datetime.now(timezone.utc)-last_loss.astimezone(timezone.utc))
+        except (TypeError,ValueError,OverflowError):
+            cooldown_remaining=timedelta(hours=24)
+        if cooldown_remaining.total_seconds()>0:
+            return {"status":"blocked","risk_multiplier":0.0,
+                    "reason":"Five consecutive losses; 24-hour cooling-off period active.",
+                    "loss_streak":streak,
+                    "cooldown_remaining_seconds":int(cooldown_remaining.total_seconds())}
+        multiplier=min(multiplier,0.25)
+        reasons.append("Five-loss cooldown elapsed; risk capped at 25% until a profitable close resets the streak.")
+    elif streak>=3:
         multiplier=min(multiplier,0.5)
         reasons.append("Three or more consecutive closed losses; risk halved.")
     return {"status":"throttled" if multiplier<1 else "normal",
