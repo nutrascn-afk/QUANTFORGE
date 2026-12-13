@@ -22,6 +22,7 @@ def test_archive_paper_account_requires_read_after_write_match():
     assert result["verified"] is True
     assert result["archive_id"] == "123e4567-e89b-12d3-a456-426614174000"
     assert stored[0]["kind"] == "paper_account_archive"
+    assert stored[0]["event_key"] == "123e4567-e89b-12d3-a456-426614174000"
     assert stored[0]["payload"]["broker_snapshot"] == snapshot
 
 
@@ -36,7 +37,7 @@ def test_archive_paper_account_rejects_mismatched_readback():
         if method == "POST":
             return SimpleNamespace(json=lambda: [])
         return SimpleNamespace(json=lambda: [{
-            "event_key": "paper-archive:123e4567-e89b-12d3-a456-426614174001",
+            "event_key": "123e4567-e89b-12d3-a456-426614174001",
             "payload": {"archive_id": "123e4567-e89b-12d3-a456-426614174001", "broker_snapshot": {"cash": 1}},
         }])
 
