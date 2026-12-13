@@ -13,6 +13,7 @@ _ALLOWED_VERDICTS = {"review_only", "reject_for_review", "insufficient_data"}
 
 
 def parse_committee_report(report: Any) -> tuple[str | None, str | None]:
+    """Parse only bounded advisory verdicts while tolerating text/list risk fields."""
     if not isinstance(report, str) or not report.strip():
         return None, "empty_report"
     raw = report.strip()
