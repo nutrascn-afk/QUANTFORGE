@@ -187,22 +187,13 @@ def rank_strategy_candidates(signals, regime="unknown", volatility_regime="stabl
 
 def route_signals(signals, regime="unknown", volatility_regime="stable",
                   regime_confidence=0.0):
-    """Compatibility filter for regime eligibility, followed by deterministic ranking."""
-    if not signals:
-        return []
-    regime=str(regime or "unknown").lower()
-    if regime=="sideways":
-        preferred=[s for s in signals if _strategy_family(s)=="mean_reversion"]
-    elif regime=="bullish":
-        preferred=[s for s in signals if s.side=="long" and
-                   _strategy_family(s) in {"trend","breakout","momentum"}]
-    elif regime=="bearish":
-        preferred=[s for s in signals if s.side=="short" and
-                   _strategy_family(s) in {"trend","breakout","momentum"}]
-    else:
-        preferred=list(signals)
-    if volatility_regime=="expanding":
-        breakout=[s for s in preferred if _strategy_family(s)=="breakout"]
-        if breakout:
-            preferred=breakout
-    return rank_strategy_candidates(preferred,regime,volatility_regime,regime_confidence)[0]
+    """Rank every valid candidate; regime/volatility alter scores, never erase a strategy family.
+
+    The previous hard filters made EMA trend candidates disappear in sideways
+    regimes and discarded all non-breakout candidates during volatility expansion.
+    Eligibility belongs to the safety gate; this router only ranks candidates.
+    """
+    ranked, _ = rank_strategy_candidates(
+        list(signals or []), regime, volatility_regime, regime_confidence
+    )
+    return ranked
