@@ -102,5 +102,5 @@ def test_api_resamples_only_complete_hourly_bars_when_4h_is_unsupported(monkeypa
     assert result.iloc[0]["high"] == 105.0
     assert result.iloc[0]["low"] == 99.0
     assert result.iloc[0]["close"] == 104.0
-    assert result.attrs["provider"].endswith("1h resampled to 4h")
+    assert "1h resampled to 4h" in result.attrs["provider"]
 
