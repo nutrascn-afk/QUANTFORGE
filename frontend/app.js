@@ -74,3 +74,88 @@ window.addEventListener("resize",()=>{drawCandles(lastCandles);drawLivePortfolio
 (async()=>{updateInstrumentOptions(false);const ok=await checkApi();if(ok){try{await refresh();await Promise.all([loadEvents(),loadMemory(),loadNews(),loadRadar(),loadBotStatus(),loadRiskConfig(),loadAiReview(),loadAiExperiments(),loadAiLearning(),loadAiIntelligence(),loadAgents(),loadPersistence(),loadResearch(),loadAdvancedResearch(),loadOperations()])}catch(e){}}})();
 setInterval(async()=>{if(refreshBusy||document.hidden||!localStorage.getItem(TOKEN_KEY))return;refreshBusy=true;try{const ok=await checkApi();if(ok){await refresh();await loadChart();await loadEvents();await loadBotStatus()}}finally{refreshBusy=false}},10000);
 setInterval(()=>{if(!document.hidden&&localStorage.getItem(TOKEN_KEY)){loadRadar();loadMemory();loadNews();loadRiskConfig();loadAiReview();loadAiQuotaStatus();loadAiExperiments();loadAiLearning();loadAiIntelligence();loadAgents();loadPersistence();loadResearch();loadAdvancedResearch();loadOperations()}},60000);
+
+/* Ten-year historical research workspace: isolated from the live Paper account. */
+(()=>{
+"use strict";
+const el=id=>document.getElementById(id);
+const money=n=>Number(n||0).toLocaleString("es-ES",{style:"currency",currency:"USD",maximumFractionDigits:2});
+const number=n=>Number(n||0).toLocaleString("es-ES");
+let activeJob=null,lastReport=null,pollHandle=null;
+function status(message){const node=el("historicalStatus");if(node)node.textContent=message}
+function drawHistoricalCurve(rows){
+ const canvas=el("historicalEquityChart");if(!canvas)return;
+ const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;
+ const dpr=window.devicePixelRatio||1;canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);
+ const ctx=canvas.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);
+ const w=rect.width,h=rect.height,p={l:58,r:18,t:18,b:28};ctx.clearRect(0,0,w,h);ctx.fillStyle="#081322";ctx.fillRect(0,0,w,h);
+ if(!rows?.length){ctx.fillStyle="#91a1b9";ctx.font="12px system-ui";ctx.fillText("La curva aparecerá cuando termine el backtest.",p.l,34);return}
+ const vals=rows.flatMap(r=>[Number(r.equity),Number(r.benchmark)]).filter(Number.isFinite);
+ let lo=Math.min(...vals),hi=Math.max(...vals);if(hi===lo){hi=lo+1}
+ const x=i=>p.l+i*(w-p.l-p.r)/Math.max(1,rows.length-1),y=v=>p.t+(hi-v)/(hi-lo)*(h-p.t-p.b);
+ ctx.font="10px system-ui";ctx.strokeStyle="#26364e";ctx.fillStyle="#91a1b9";
+ for(let i=0;i<=4;i++){const v=hi-(hi-lo)*i/4,yy=y(v);ctx.beginPath();ctx.moveTo(p.l,yy);ctx.lineTo(w-p.r,yy);ctx.stroke();ctx.fillText(money(v),4,yy+3)}
+ const line=(key,color)=>{ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;rows.forEach((r,i)=>{const v=Number(r[key]);if(!Number.isFinite(v))return;if(i===0)ctx.moveTo(x(i),y(v));else ctx.lineTo(x(i),y(v))});ctx.stroke()};
+ line("benchmark","#91a1b9");line("equity","#53d8b7");
+ ctx.fillStyle="#91a1b9";ctx.fillText(rows[0].date,p.l,h-7);ctx.textAlign="right";ctx.fillText(rows[rows.length-1].date,w-p.r,h-7);ctx.textAlign="left";
+ ctx.fillStyle="#53d8b7";ctx.fillRect(w-210,12,8,8);ctx.fillStyle="#c7d4e4";ctx.fillText("QUANTFORGE",w-197,20);
+ ctx.fillStyle="#91a1b9";ctx.fillRect(w-105,12,8,8);ctx.fillStyle="#c7d4e4";ctx.fillText("Buy & Hold",w-92,20);
+}
+function renderReport(report){
+ lastReport=report;const p=report.portfolio||{};
+ el("historicalFinal").textContent=money(p.final_equity);
+ el("historicalReturn").textContent=(p.return_pct??"—")+"%";
+ el("historicalBenchmark").textContent=(p.buy_hold_return_pct??"—")+"%";
+ el("historicalDrawdown").textContent=p.max_drawdown==null?"—":(p.max_drawdown*100).toFixed(2)+"%";
+ el("historicalTrades").textContent=number(p.trades);
+ el("historicalCoverage").textContent=report.universe.tested_assets+" / "+report.universe.requested_assets;
+ el("historicalProgress").style.width="100%";
+ drawHistoricalCurve(report.equity_curve||[]);
+ const markets=Object.entries(report.by_market||{}).map(([name,v])=>'<tr><td>'+name.toUpperCase()+'</td><td>'+v.tested+'/'+v.requested+'</td><td>'+number(v.trades)+'</td><td>'+(v.average_return_pct??"—")+'%</td></tr>').join("");
+ el("historicalMarkets").innerHTML='<div style="overflow:auto"><table class="qf-table"><thead><tr><th>Mercado</th><th>Activos</th><th>Trades</th><th>Rentab. media</th></tr></thead><tbody>'+markets+'</tbody></table></div>';
+ const assets=(report.assets||[]).map(a=>'<tr><td>'+a.market.toUpperCase()+'</td><td>'+a.symbol+'</td><td>'+a.status+'</td><td>'+number(a.bars||0)+'</td><td>'+(a.return_pct??"—")+'%</td><td>'+(a.buy_hold_return_pct??"—")+'%</td><td>'+(a.max_drawdown==null?"—":(a.max_drawdown*100).toFixed(2)+"%")+'</td><td>'+number(a.trades||0)+'</td><td>'+(a.profit_factor??"—")+'</td></tr>').join("");
+ el("historicalAssets").innerHTML='<div style="overflow:auto"><table class="qf-table"><thead><tr><th>Mercado</th><th>Activo</th><th>Estado</th><th>Barras</th><th>Retorno</th><th>Buy & Hold</th><th>DD máx.</th><th>Trades</th><th>PF</th></tr></thead><tbody>'+assets+'</tbody></table></div>';
+ el("historicalMethodology").innerHTML='<p><b>Periodo:</b> '+report.period.start+' — '+report.period.end+' · '+report.period.interval+'</p><p><b>Capital final:</b> '+money(p.final_equity)+' · <b>Win rate:</b> '+((p.win_rate||0)*100).toFixed(2)+'% · <b>Profit factor:</b> '+(p.profit_factor??"—")+' · <b>Sharpe mensual anualizado:</b> '+(p.monthly_sharpe??"—")+' · <b>Costes estimados:</b> '+money(p.total_fees)+'</p><p>'+((report.methodology?.limitations)||[]).map(x=>"• "+x).join("<br>")+'</p><p><b>Datos fallidos:</b> '+number(report.errors?.length||0)+'</p>';
+ status(report.status==="complete"?"Backtest completado. Resultados calculados con datos disponibles.":"Backtest parcial. Consulta los activos no disponibles y las limitaciones.");
+}
+async function poll(jobId){
+ try{
+  const result=await api("/api/research/historical/"+encodeURIComponent(jobId));
+  const pct=Number(result.progress_pct||0);el("historicalProgress").style.width=pct+"%";
+  status("Estado: "+result.status+" · "+number(result.progress||0)+"/"+number(result.total_assets||56)+" activos · "+pct.toFixed(1)+"%");
+  if(result.status==="running"||result.status==="queued"){pollHandle=setTimeout(()=>poll(jobId),2500);return}
+  activeJob=null;el("historicalStart").disabled=false;
+  if(result.report)renderReport(result.report);else status("El proceso falló: "+(result.error||"error desconocido"));
+ }catch(e){activeJob=null;el("historicalStart").disabled=false;status("No se pudo consultar el proceso: "+e.message)}
+}
+async function start(){
+ const capital=Number(el("historicalCapital").value||10000);
+ if(!Number.isFinite(capital)||capital<=0){status("Introduce un capital válido.");return}
+ el("historicalStart").disabled=true;el("historicalProgress").style.width="0%";status("Solicitando el backtest histórico…");
+ try{const result=await api("/api/research/historical/start?initial_balance="+encodeURIComponent(capital),{method:"POST"});activeJob=result.job_id;status("Proceso "+result.status+" · preparando universo de 56 activos…");poll(activeJob)}
+ catch(e){el("historicalStart").disabled=false;status("No se pudo iniciar: "+e.message)}
+}
+function exportCsv(){
+ if(!lastReport)return;
+ const rows=[["market","symbol","status","bars","return_pct","buy_hold_return_pct","max_drawdown","trades","win_rate","profit_factor","expectancy","fees","first_bar","last_bar"]];
+ (lastReport.assets||[]).forEach(a=>rows.push([a.market,a.symbol,a.status,a.bars??"",a.return_pct??"",a.buy_hold_return_pct??"",a.max_drawdown??"",a.trades??"",a.win_rate??"",a.profit_factor??"",a.expectancy??"",a.fees??"",a.first_bar??"",a.last_bar??""]));
+ const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\n");
+ const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="quantforge-historical-assets.csv";a.click();URL.revokeObjectURL(url);
+}
+el("historicalStart")?.addEventListener("click",start);
+el("historicalExport")?.addEventListener("click",exportCsv);
+const target=el("historicalUniverse");
+if(target&&typeof MARKET_INSTRUMENTS!=="undefined")target.innerHTML=Object.entries(MARKET_INSTRUMENTS).map(([m,s])=>'<div style="margin:5px 0"><b>'+m.toUpperCase()+'</b> · '+s.length+' activos</div>').join("")+'<small>56 símbolos de la watchlist configurada actualmente; no equivale a todos los activos mundiales ni incluye automáticamente valores excluidos o deslistados.</small>';
+function exportTrades(){
+ if(!lastReport)return;
+ const trades=lastReport.trade_log||[];
+ if(!trades.length){status("No hay operaciones cerradas que exportar.");return}
+ const keys=["market","symbol","strategy","side","signal_time","entry_time","exit_time","entry","exit","quantity","pnl","gross_pnl","fees","exit_reason","bars_held","risk_multiplier"];
+ const rows=[keys,...trades.map(t=>keys.map(k=>t[k]??""))];
+ const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\\n");
+ const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="quantforge-historical-trades.csv";a.click();URL.revokeObjectURL(url);
+}
+el("historicalExportTrades")?.addEventListener("click",exportTrades);
+
+window.addEventListener("resize",()=>{if(lastReport)drawHistoricalCurve(lastReport.equity_curve||[])});
+})();
