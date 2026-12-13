@@ -1,6 +1,14 @@
 name: QUANTFORGE historical strategy research
 
 on:
+  push:
+    branches: [quant/research-engine-consolidation]
+    paths:
+      - "backend/backtest.py"
+      - "backend/market.py"
+      - "backend/main.py"
+      - "scripts/run_strategy_research.py"
+      - ".github/workflows/strategy-research.yml"
   workflow_dispatch:
 
 concurrency:
