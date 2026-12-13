@@ -1706,6 +1706,41 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
        "max_age_seconds":freshness["max_age_seconds"],
        "data_provider":frame.attrs.get("provider","unknown"),"closed_position":None}
    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
+   signal_key=None
+   entry_guard={"allowed":False,"reason":"No signal selected."}
+   if selected:
+    signal_key="|".join((symbol,timeframe,data_as_of.isoformat(),
+                         str(selected.get("strategy","")),str(selected.get("side",""))))
+    try:
+     quote_frame=market_data.candles(symbol,market,"1m",100)
+     quote_as_of=completed_bar_as_of(quote_frame)
+     quote_freshness=market_data_freshness(quote_as_of,"1m")
+     if quote_freshness["stale"]:
+      raise ValueError("Current one-minute quote is stale.")
+     quote_completed=quote_frame.iloc[:-1] if len(quote_frame)>1 else quote_frame
+     current_price=float(quote_completed.close.iloc[-1])
+     reference_price=float(selected["price"])
+     signal_atr=float(atr(frame.iloc[:-1]).iloc[-1])
+     if not all(math.isfinite(x) and x>0 for x in
+                (current_price,reference_price,signal_atr)):
+      raise ValueError("Signal or execution quote is invalid.")
+     deviation=abs(current_price-reference_price)
+     if deviation>0.5*signal_atr:
+      raise ValueError("Price moved more than 0.5 signal-timeframe ATR; candidate expired.")
+     shift=current_price-reference_price
+     selected={**selected,"price":current_price,
+               "stop":float(selected["stop"])+shift,
+               "target":float(selected["target"])+shift}
+     if not (selected["stop"]<current_price<selected["target"] if selected["side"]=="long"
+             else selected["target"]<current_price<selected["stop"]):
+      raise ValueError("Rebased stop/target geometry is invalid at current price.")
+     entry_guard={"allowed":True,"price":current_price,
+                  "price_source":"fresh_completed_1m_close",
+                  "signal_reference":reference_price,"deviation_atr":round(deviation/signal_atr,4),
+                  "signal_key":signal_key}
+    except Exception as quote_error:
+     entry_guard={"allowed":False,"reason":str(quote_error)}
+   item["entry_guard"]=entry_guard
    with broker_lock:
     current_position=broker.positions.get(symbol)
     if current_position and analysis.get("specialists",{}).get("position_supervisor",{}).get("automatic_close"):
@@ -1724,10 +1759,14 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
       item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
      elif not gate.get("allowed",True):
       item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
+     elif not entry_guard.get("allowed"):
+      item["paper_execution"]={"opened":False,"reason":entry_guard.get("reason","Execution quote validation failed.")}
      elif not cloud_persistence_allows_entries(cloud_store):
       item["paper_execution"]={"opened":False,"reason":"Supabase persistence degraded; new paper entries are blocked until cloud persistence recovers."}
      elif not broker.paused and not broker.lock_reason:
-      item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
+      item["paper_execution"]=broker.open(
+          Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0),
+          signal_key=signal_key)
      else:
       item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
    item["closed_position"]=closed
