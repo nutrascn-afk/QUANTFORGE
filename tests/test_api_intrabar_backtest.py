@@ -70,3 +70,37 @@ def test_non_crypto_api_backtest_discloses_no_intrabar_replay(monkeypatch):
     assert captured["max_exposure"] == main.settings.max_exposure
     assert captured["max_daily_loss"] == main.settings.max_daily_loss
     assert captured["max_drawdown"] == main.settings.max_drawdown
+
+def test_api_resamples_only_complete_hourly_bars_when_4h_is_unsupported(monkeypatch):
+    import backend.main as main
+
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    index = pd.date_range(start, periods=9, freq="1h")
+    hourly = pd.DataFrame({
+        "open": [100.0 + i for i in range(9)],
+        "high": [102.0 + i for i in range(9)],
+        "low": [99.0 + i for i in range(9)],
+        "close": [101.0 + i for i in range(9)],
+        "volume": [10.0] * 9,
+    }, index=index)
+
+    def fake_candles_since(symbol, market, timeframe, **kwargs):
+        if timeframe == "4h":
+            raise RuntimeError("coinbaseexchange Unsupported granularity")
+        assert timeframe == "1h"
+        assert kwargs["max_bars"] == 16
+        return hourly
+
+    monkeypatch.setattr(main.market_data, "candles_since", fake_candles_since)
+    result = main._fetch_backtest_signal_history(
+        "BTC/USD", "crypto", "4h", start, start + pd.Timedelta(hours=8), 2
+    )
+
+    assert len(result) == 2
+    assert list(result.index) == [start, start + pd.Timedelta(hours=4)]
+    assert result.iloc[0]["open"] == 100.0
+    assert result.iloc[0]["high"] == 105.0
+    assert result.iloc[0]["low"] == 99.0
+    assert result.iloc[0]["close"] == 104.0
+    assert result.attrs["provider"].endswith("1h resampled to 4h")
+
