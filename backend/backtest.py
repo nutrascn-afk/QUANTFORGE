@@ -228,7 +228,8 @@ def run_backtest(
         risk_analysis_failed = False
         try:
             completed_window = data.iloc[:i + 1]
-            forecast = volatility_forecast(completed_window)
+            risk_window = completed_window.iloc[:-1]
+            forecast = volatility_forecast(risk_window)
             current_volatility_regime = (
                 volatility_regime if volatility_regime != "auto"
                 else forecast.get("volatility_regime", "stable")
@@ -237,12 +238,12 @@ def run_backtest(
                 **forecast,
                 "volatility_regime": current_volatility_regime,
             }
-            regime_report = market_regime(completed_window) if regime == "auto" else {
+            regime_report = market_regime(risk_window) if regime == "auto" else {
                 "regime": regime, "confidence": regime_confidence,
             }
             current_regime = regime_report.get("regime", "unknown")
             current_regime_confidence = float(regime_report.get("confidence", 0.0) or 0.0)
-            anomaly_context = anomaly_detection(completed_window)
+            anomaly_context = anomaly_detection(risk_window)
             black_swan_context = black_swan_risk(anomaly_context, {"risk_headlines": []})
             _, ranked, _ = generate_ranked_candidates(
                 completed_window, symbol,
@@ -480,7 +481,12 @@ def run_intrabar_backtest(
         raise ValueError("evaluation_start must be an integer within the signal history, at or after bar 61.")
     first_eval = data.index[evaluation_start]
     required_start = pd.Timestamp(first_eval)
-    required_end = pd.Timestamp(data.index[-1]) + durations[signal_timeframe]
+    final_interval_start = pd.Timestamp(data.index[-1])
+    final_interval_end = final_interval_start + durations[signal_timeframe]
+    actual_end = pd.Timestamp(minutes.index[-1]) + pd.Timedelta(minutes=1)
+    if actual_end <= final_interval_start or actual_end > final_interval_end:
+        raise ValueError("One-minute history does not end inside the final signal interval.")
+    required_end = actual_end
     if minutes.index[0] > required_start or minutes.index[-1] < required_end - pd.Timedelta(minutes=1):
         raise ValueError("One-minute history does not cover the full evaluated signal period.")
     if market == "crypto":
