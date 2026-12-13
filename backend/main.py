@@ -747,7 +747,7 @@ async def lifespan(app):
     if cloud_store.enabled:
         restore_errors=[]
         try:
-            store.import_cloud_events(cloud_store.load_events(limit=10000))
+            store.import_cloud_events(cloud_store.load_events(limit=1200))
         except Exception as exc:
             cloud_store.last_event_error=str(exc)
             cloud_store._refresh_error()
