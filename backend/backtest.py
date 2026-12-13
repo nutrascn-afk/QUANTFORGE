@@ -163,7 +163,8 @@ def run_backtest(
                 open_price, high, low,
             )
             if bar_exit.get("status") == "invalid_data":
-                equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
+                equity_curve.append(cash if position is None else
+                                _mark_equity(cash, position, close, fee_rate, cost))
                 continue
 
             if bar_exit.get("status") == "exit":
@@ -496,6 +497,11 @@ def run_intrabar_backtest(
 
     # Hourly candles are reconstructed from the same 1m execution tape. A
     # right-labelled hourly bar becomes available only at its close timestamp.
+    minute_times = minutes.index
+    minute_open = minutes["open"].to_numpy(dtype=float)
+    minute_high = minutes["high"].to_numpy(dtype=float)
+    minute_low = minutes["low"].to_numpy(dtype=float)
+    minute_close = minutes["close"].to_numpy(dtype=float)
     hourly = minutes.resample("1h", label="right", closed="left").agg({
         "open": "first", "high": "max", "low": "min",
         "close": "last", "volume": "sum",
@@ -516,7 +522,7 @@ def run_intrabar_backtest(
     risk_day = required_start.date()
     hard_lock_reason = None
     cost = (spread_bps + slippage_bps) / 10000.0
-    minute_cursor = int(minutes.index.searchsorted(required_start, side="left"))
+    minute_cursor = int(minute_times.searchsorted(required_start, side="left"))
 
     def close_position(raw_price, reason, timestamp, bar_index):
         nonlocal cash, position, total_fees
@@ -544,7 +550,7 @@ def run_intrabar_backtest(
         interval_start = pd.Timestamp(data.index[i])
         interval_end = (pd.Timestamp(data.index[i + 1])
                         if i + 1 < len(data) else required_end)
-        minute_end = int(minutes.index.searchsorted(interval_end, side="left"))
+        minute_end = int(minute_times.searchsorted(interval_end, side="left"))
         if minute_cursor >= minute_end:
             continue
 
@@ -584,10 +590,9 @@ def run_intrabar_backtest(
                 and (allowed is None or str(signal.strategy).upper() in allowed)), None)
             signal_atr = float(atr(data.iloc[:i]).iloc[-1])
             if selected is not None and risk_multiplier > 0 and math.isfinite(signal_atr) and signal_atr > 0:
-                entry_bar_index = int(minutes.index.searchsorted(interval_start, side="left"))
+                entry_bar_index = int(minute_times.searchsorted(interval_start, side="left"))
                 if entry_bar_index < minute_end:
-                    first_bar = minutes.iloc[entry_bar_index]
-                    reference = float(first_bar.open)
+                    reference = float(minute_open[entry_bar_index])
                     adjusted, _ = rebase_signal(selected, reference, signal_atr, max_distance_atr=0.5)
                     if adjusted is not None:
                         entry = reference * (1 + cost if adjusted.side == "long" else 1 - cost)
@@ -616,12 +621,15 @@ def run_intrabar_backtest(
                                 }
 
         while minute_cursor < minute_end:
-            timestamp = minutes.index[minute_cursor]
-            bar = minutes.iloc[minute_cursor]
-            op, high, low, close = map(float, (bar.open, bar.high, bar.low, bar.close))
+            timestamp = minute_times[minute_cursor]
+            op = float(minute_open[minute_cursor])
+            high = float(minute_high[minute_cursor])
+            low = float(minute_low[minute_cursor])
+            close = float(minute_close[minute_cursor])
             if not all(math.isfinite(x) and x > 0 for x in (op, high, low, close)):
                 raise ValueError(f"Invalid 1m OHLCV bar at {timestamp}.")
-            current_equity = _mark_equity(cash, position, close, fee_rate, cost)
+            current_equity = (cash if position is None else
+                              _mark_equity(cash, position, close, fee_rate, cost))
             current_day = timestamp.date()
             if current_day != risk_day:
                 risk_day = current_day
@@ -667,7 +675,7 @@ def run_intrabar_backtest(
             equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
             minute_cursor += 1
 
-    final_mark = float(minutes.close.iloc[-1])
+    final_mark = float(minute_close[-1])
     final_equity = _mark_equity(cash, position, final_mark, fee_rate, cost)
     curve = pd.Series(equity_curve, dtype=float)
     returns = curve.pct_change().replace([float("inf"), -float("inf")], float("nan")).dropna()
@@ -699,7 +707,7 @@ def run_intrabar_backtest(
         "exit_timeframe": "1m",
         "trailing_atr_timeframe": "1h",
         "execution_bars": len(equity_curve),
-        "data_start": str(minutes.index[0]),
-        "data_end": str(minutes.index[-1]),
+        "data_start": str(minute_times[0]),
+        "data_end": str(minute_times[-1]),
         "warning": "Research replay only; historical OHLCV cannot reproduce queue position, market impact or guaranteed fills.",
     }
