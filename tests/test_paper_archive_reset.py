@@ -16,6 +16,7 @@ def post_archive_reset():
 def test_archive_failure_never_overwrites_current_paper_account(monkeypatch):
     import backend.main as main
     original_broker = main.broker
+    monkeypatch.setattr(main, "broker", original_broker)
     before = original_broker.export_state()
 
     class FailingCloud:
