@@ -25,3 +25,19 @@ def test_metrics_capture_drawdown():
     curve = pd.Series([100.0, 120.0, 90.0, 110.0], index=index)
     result = _metrics(curve)
     assert result["max_drawdown_pct"] == -25.0
+
+
+def test_backtest_exposes_equity_curve_for_full_and_holdout_windows():
+    from backend.backtest import run_backtest
+
+    index = pd.date_range("2020-01-01", periods=130, freq="D", tz="UTC")
+    close = pd.Series([100.0 + i * 0.1 for i in range(len(index))], index=index)
+    frame = pd.DataFrame({
+        "open": close, "high": close + 1.0, "low": close - 1.0,
+        "close": close, "volume": 10000.0,
+    }, index=index)
+    full = run_backtest(frame, symbol="TEST")
+    split = 90
+    holdout = run_backtest(frame, evaluation_start=split, symbol="TEST")
+    assert len(full["_equity_curve"]) == len(frame)
+    assert len(holdout["_equity_curve"]) == len(frame) - split
