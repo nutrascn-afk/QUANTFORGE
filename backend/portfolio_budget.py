@@ -17,7 +17,7 @@ def _returns(frame):
 
 
 def dynamic_risk_budget(frames, symbol, open_positions=None, min_observations=60):
-    """Return a 0..1 risk multiplier from inverse volatility and held-position correlation.
+    """Return a 0..1 risk multiplier from held-position correlation.
 
     Volatility is measured for diagnostics only. It is not applied as a second
     haircut because risk_throttle already owns volatility/event scaling.
