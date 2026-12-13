@@ -37,6 +37,12 @@ jobs:
           test -s frontend/app.js
           grep -q 'stylesheet" href="/static/style.css' frontend/index.html
           grep -q 'src="/static/app.js' frontend/index.html
+      - if: matrix.python-version == '3.12'
+        run: npm install --no-save --no-package-lock playwright
+      - if: matrix.python-version == '3.12'
+        run: npx playwright install --with-deps chromium
+      - if: matrix.python-version == '3.12'
+        run: node tests/dashboard_browser_smoke.mjs
       - run: python -m compileall -q backend telegram_bot scripts
       - if: matrix.python-version == '3.12'
         run: docker build -t quantforge:ci .
