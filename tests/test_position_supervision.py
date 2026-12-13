@@ -163,3 +163,50 @@ def test_crypto_supervisor_fails_closed_on_internal_minute_gap(monkeypatch):
     assert result["processed_bars"] == 0
     assert broker.positions["BTC/USD"].last_processed_bar == last_processed
     assert any(kind == "position_supervision_history_gap" for kind, _ in events)
+
+def test_minute_history_paginates_until_provider_has_no_newer_bars(monkeypatch):
+    import backend.main as main
+
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    first = market_frame(start + pd.Timedelta(minutes=2)).iloc[-3:-1]
+    second = market_frame(start + pd.Timedelta(minutes=4)).iloc[-3:-1]
+    calls = []
+
+    def fetch(symbol, market, timeframe, *, since, until, max_bars):
+        assert timeframe == "1m"
+        assert max_bars == 50000
+        calls.append(pd.Timestamp(since))
+        if len(calls) == 1:
+            return first
+        if len(calls) == 2:
+            return second
+        return first.iloc[0:0]
+
+    monkeypatch.setattr(main.market_data, "candles_since", fetch)
+    result = main._fetch_complete_minute_history(
+        "BTC/USD", "crypto", start, start + pd.Timedelta(minutes=5)
+    )
+
+    assert len(calls) == 3
+    assert len(result) == 4
+    assert result.index.is_monotonic_increasing
+    assert result.index.is_unique
+
+
+def test_minute_history_fails_closed_when_pagination_cap_is_exhausted(monkeypatch):
+    import backend.main as main
+
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    frame = market_frame(start + pd.Timedelta(minutes=2)).iloc[-3:-1]
+    monkeypatch.setattr(
+        main.market_data, "candles_since",
+        lambda *args, **kwargs: frame,
+    )
+
+    import pytest
+    with pytest.raises(RuntimeError, match="pagination limit"):
+        main._fetch_complete_minute_history(
+            "BTC/USD", "crypto", start, start + pd.Timedelta(days=365),
+            max_pages=1,
+        )
+
