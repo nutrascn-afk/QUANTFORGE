@@ -1624,11 +1624,95 @@ def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int
    for i,r in frame.iterrows()]}
  except Exception as exc:raise HTTPException(502,f"Market data unavailable: {exc}")
 
+def _fetch_backtest_minute_history(symbol, market, start, end):
+ frames = []
+ cursor = pd.Timestamp(start)
+ end = pd.Timestamp(end)
+ for _ in range(100):
+  frame = market_data.candles_since(
+      symbol, market, "1m", since=cursor, until=end, max_bars=50000
+  )
+  if frame is None or frame.empty:
+   break
+  frames.append(frame)
+  next_cursor = pd.Timestamp(frame.index[-1]) + pd.Timedelta(minutes=1)
+  if next_cursor <= cursor or next_cursor > end:
+   break
+  cursor = next_cursor
+  if len(frame) < 50000:
+   break
+ if not frames:
+  raise ValueError("The provider returned no one-minute execution history.")
+ minute_frame = pd.concat(frames).sort_index()
+ minute_frame = minute_frame.loc[~minute_frame.index.duplicated(keep="last")]
+ if minute_frame.index[0] > pd.Timestamp(start) + pd.Timedelta(minutes=1):
+  raise ValueError("One-minute history does not cover the required ATR warm-up.")
+ if minute_frame.index[-1] < end - pd.Timedelta(minutes=1):
+  raise ValueError("One-minute history does not cover the final signal interval.")
+ return minute_frame
+
+
+def _run_api_backtest(req):
+ if req.market == "crypto" and req.timeframe in {"1h", "4h", "1d"}:
+  duration = {"1h": pd.Timedelta(hours=1),
+              "4h": pd.Timedelta(hours=4),
+              "1d": pd.Timedelta(days=1)}[req.timeframe]
+  now = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=1)
+  bar_limit = max(req.limit, 63)
+  window = min(duration * bar_limit, pd.Timedelta(days=180))
+  signal_start = (now - window).floor(duration)
+  signal_frame = market_data.candles_since(
+      req.symbol, req.market, req.timeframe,
+      since=signal_start, until=now, max_bars=bar_limit
+  )
+  completed_boundary = now.floor(duration)
+  signal_frame = signal_frame.loc[signal_frame.index < completed_boundary]
+  if len(signal_frame) < 63:
+   raise ValueError("At least 63 completed signal candles are required for one-minute replay.")
+  first_eval = pd.Timestamp(signal_frame.index[61])
+  minute_start = max(first_eval - pd.Timedelta(hours=24),
+                     pd.Timestamp(signal_frame.index[0]))
+  minute_end = pd.Timestamp(signal_frame.index[-1]) + duration - pd.Timedelta(minutes=1)
+  minute_frame = _fetch_backtest_minute_history(
+      req.symbol, req.market, minute_start, minute_end
+  )
+  result = run_intrabar_backtest(
+      signal_frame, minute_frame, req.timeframe,
+      initial_balance=settings.initial_balance,
+      fee_rate=settings.fee_rate,
+      spread_bps=settings.spread_bps,
+      slippage_bps=settings.slippage_bps,
+      risk_fraction=settings.risk_per_trade,
+      max_exposure=settings.max_exposure,
+      max_daily_loss=settings.max_daily_loss,
+      max_drawdown=settings.max_drawdown,
+      symbol=req.symbol, market=req.market,
+  )
+  result["market"] = req.market
+  result["intrabar_replay"] = True
+  result["data_provider"] = minute_frame.attrs.get("provider", "CCXT")
+  return result
+
+ frame = market_data.candles(req.symbol, req.market, req.timeframe, req.limit)
+ result = run_backtest(
+     frame, settings.initial_balance, settings.fee_rate,
+     settings.spread_bps, settings.slippage_bps,
+     settings.risk_per_trade, symbol=req.symbol,
+ )
+ result["market"] = req.market
+ result["intrabar_replay"] = False
+ result["execution_timeframe"] = req.timeframe
+ result["warning"] = (
+     str(result.get("warning", "")) +
+     " This provider/timeframe path uses signal-timeframe OHLCV; it does not claim 1m intrabar replay."
+ ).strip()
+ return result
+
+
 @app.post("/api/backtest")
 def backtest(req:BacktestRequest):
  try:
-  frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
-  result=run_backtest(frame,settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,settings.risk_per_trade,symbol=req.symbol)
+  result=_run_api_backtest(req)
   store.log("backtest",{"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe,"result":result})
   return result
  except Exception as exc:raise HTTPException(502,f"Backtest could not run: {exc}")
