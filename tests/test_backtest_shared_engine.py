@@ -90,8 +90,9 @@ def test_backtest_applies_live_loss_streak_throttle_with_simulated_market_time(m
         volatility_regime="stable",
     )
 
-    # Four earlier losses halve risk on entries four and five; after the fifth
-    # loss, the 24-hour simulated-time cooldown blocks any further entry.
-    assert result["trades"] == 5
-    assert [trade["risk_multiplier"] for trade in result["trade_log"]] == [1.0, 1.0, 1.0, 0.5, 0.5]
+    # Three losses halve risk on entries four and five. The fifth loss
+    # starts a 24-hour simulated-time cooldown; once it expires, risk is
+    # capped at 25% and a later entry can resume.
+    assert result["trades"] == 6
+    assert [trade["risk_multiplier"] for trade in result["trade_log"]] == [1.0, 1.0, 1.0, 0.5, 0.5, 0.25]
     assert all(trade["pnl"] < 0 for trade in result["trade_log"])
