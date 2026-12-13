@@ -1,3 +1,5 @@
+> **SUPERSEDED / INVALIDATED — do not use these results.** A subsequent audit found that the intrabar engine included the forming higher-timeframe signal candle in regime/volatility context during this run. The look-ahead was fixed in commit `38f80b6965b041f3580b9f9aac11b6d29ca33dbd`. A corrected research run must replace this report before any strategy conclusion is accepted.
+
 # QUANTFORGE — Historical walk-forward research
 
 **Run:** GitHub Actions `49136893422`  
