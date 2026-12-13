@@ -466,6 +466,14 @@ def run_intrabar_backtest(
         raise ValueError("Minute execution history must be strictly chronological and unique.")
     if len(data) < 63:
         raise ValueError("At least 63 signal-timeframe candles are required.")
+    if market == "crypto":
+        expected_signal = pd.date_range(data.index[0], data.index[-1],
+                                        freq=durations[signal_timeframe])
+        missing_signal = expected_signal.difference(data.index)
+        if len(missing_signal):
+            raise ValueError(
+                f"Crypto signal history contains {len(missing_signal)} missing {signal_timeframe} candles."
+            )
     if isinstance(evaluation_start, bool) or not isinstance(evaluation_start, int) or not 61 <= evaluation_start < len(data):
         raise ValueError("evaluation_start must be an integer within the signal history, at or after bar 61.")
     first_eval = data.index[evaluation_start]
