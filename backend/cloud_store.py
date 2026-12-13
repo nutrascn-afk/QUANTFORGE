@@ -123,8 +123,9 @@ class SupabasePersistence:
         """Load a bounded startup cache plus older critical records.
 
         The complete audit trail remains in Supabase. Startup only needs recent
-        operational events, the portfolio chart window, all closed trades for
-        daily review/pattern memory, and the recent AI review/quota records.
+        operational events, the 500-point portfolio chart window, up to 500
+        recent closed trades for daily review/pattern memory, and recent AI
+        review/quota records.
         This avoids loading thousands of repetitive stale-price and supervision
         events into a 512 MiB Render instance.
         """
