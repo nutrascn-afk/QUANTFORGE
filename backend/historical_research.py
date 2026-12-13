@@ -99,29 +99,35 @@ def _run(universe, settings_snapshot):
             fetched_count += 1
             with JOB_LOCK:
                 JOB["progress"] = round(50 * fetched_count / max(len(requested), 1))
-                JOB["completed"] = fetched_count
+                JOB["completed"] = round(JOB["total"] * JOB["progress"] / 100)
 
-    curves, asset_rows, trade_count = {}, [], 0
+    curves, oos_curves, asset_rows, trade_count = {}, {}, [], 0
     processed_count = 0
     for market, symbol in requested:
         frame = fetched.get((market, symbol))
         if frame is None:
             continue
         try:
-            result = run_backtest(
-                frame,
-                initial_balance=settings_snapshot["initial_balance"],
-                fee_rate=settings_snapshot["fee_rate"],
-                spread_bps=settings_snapshot["spread_bps"],
-                slippage_bps=settings_snapshot["slippage_bps"],
-                risk_fraction=settings_snapshot["risk_fraction"],
-                max_exposure=settings_snapshot["max_exposure"],
-                max_daily_loss=settings_snapshot["max_daily_loss"],
-                max_drawdown=settings_snapshot["max_drawdown"],
-                symbol=symbol,
-            )
+            common = {
+                "initial_balance": settings_snapshot["initial_balance"],
+                "fee_rate": settings_snapshot["fee_rate"],
+                "spread_bps": settings_snapshot["spread_bps"],
+                "slippage_bps": settings_snapshot["slippage_bps"],
+                "risk_fraction": settings_snapshot["risk_fraction"],
+                "max_exposure": settings_snapshot["max_exposure"],
+                "max_daily_loss": settings_snapshot["max_daily_loss"],
+                "max_drawdown": settings_snapshot["max_drawdown"],
+                "symbol": symbol,
+            }
+            result = run_backtest(frame, **common)
             curve = _curve_from_result(frame, result)
             curves[(market, symbol)] = curve
+            # Chronological 70/30 holdout. Parameters are fixed; the test segment
+            # is evaluated only after a full-history indicator warm-up.
+            split = max(61, min(len(frame) - 60, int(len(frame) * 0.70)))
+            oos_result = run_backtest(frame, evaluation_start=split, **common)
+            oos_curve = _curve_from_result(frame.iloc[split:], oos_result)
+            oos_curves[(market, symbol)] = oos_curve
             trade_count += int(result.get("trades", 0))
             asset_rows.append({
                 "market": market, "symbol": symbol, "status": "complete",
@@ -135,6 +141,14 @@ def _run(universe, settings_snapshot):
                 "fees": result.get("total_fees"),
                 "hard_risk_lock": result.get("hard_risk_lock"),
                 **_metrics(curve),
+                "out_of_sample": {
+                    **_metrics(oos_curve),
+                    "trades": int(oos_result.get("trades", 0)),
+                    "win_rate_pct": round(float(oos_result.get("win_rate", 0)) * 100, 2),
+                    "profit_factor": oos_result.get("profit_factor"),
+                    "fees": oos_result.get("total_fees"),
+                    "evaluation_start": frame.index[split].isoformat(),
+                },
             })
         except Exception as exc:
             errors.append({"market": market, "symbol": symbol, "stage": "backtest",
@@ -144,7 +158,7 @@ def _run(universe, settings_snapshot):
         processed_count += 1
         with JOB_LOCK:
             JOB["progress"] = 50 + round(50 * processed_count / max(len(requested), 1))
-            JOB["completed"] = len(requested) + processed_count
+            JOB["completed"] = round(JOB["total"] * JOB["progress"] / 100)
 
     if not curves:
         raise RuntimeError("Ningún activo produjo un backtest válido. Revisa proveedor y cobertura.")
@@ -169,6 +183,16 @@ def _run(universe, settings_snapshot):
         "strategy_equity": round(float(portfolio_equity.loc[timestamp]), 2),
         "buy_hold_equity": round(float(benchmark_equity.loc[timestamp]), 2),
     } for timestamp in sample_index]
+    oos_frame = pd.DataFrame(oos_curves).sort_index().ffill()
+    oos_returns = oos_frame.pct_change(fill_method=None)
+    oos_portfolio_returns = oos_returns.mean(axis=1, skipna=True).fillna(0.0)
+    oos_portfolio_equity = float(settings_snapshot["initial_balance"]) * (1 + oos_portfolio_returns).cumprod()
+    oos_close = pd.DataFrame({
+        key: fetched[key].close.astype(float) / float(fetched[key].close.iloc[0])
+        for key in oos_curves
+    }).sort_index().ffill()
+    oos_benchmark_returns = oos_close.pct_change(fill_method=None).mean(axis=1, skipna=True).fillna(0.0)
+    oos_benchmark_equity = float(settings_snapshot["initial_balance"]) * (1 + oos_benchmark_returns).cumprod()
     market_summary = []
     for market in universe:
         rows = [row for row in asset_rows if row["market"] == market]
@@ -194,6 +218,11 @@ def _run(universe, settings_snapshot):
                      "bars_total": sum(len(frame) for frame in fetched.values())},
         "portfolio": _metrics(portfolio_equity),
         "buy_hold_benchmark": _metrics(benchmark_equity),
+        "out_of_sample": {
+            "method": "Chronological 70/30 holdout per asset; fixed strategy rules; no parameter fitting on the holdout.",
+            "portfolio": _metrics(oos_portfolio_equity),
+            "buy_hold_benchmark": _metrics(oos_benchmark_equity),
+        },
         "trades": trade_count, "markets": market_summary,
         "assets": sorted(asset_rows, key=lambda row: (row["status"] != "complete",
                                                         row.get("return_pct", -1e9)), reverse=False),
@@ -204,6 +233,7 @@ def _run(universe, settings_snapshot):
             "La prueba usa velas diarias; no reproduce ejecución intradía, colas, impacto de mercado ni financiación.",
             "El universo actual no corrige sesgo de supervivencia de acciones/índices.",
             "Las curvas por activo son independientes; la cartera agregada usa retornos diarios equiponderados.",
+            "El holdout 70/30 es una validación cronológica simple, no un walk-forward con reajuste ni prueba de ejecución intradía.",
             "Resultados históricos no predicen rentabilidad futura."
         ],
     }
