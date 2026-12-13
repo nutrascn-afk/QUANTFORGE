@@ -1690,6 +1690,8 @@ def _run_api_backtest(req):
   )
   result["market"] = req.market
   result["intrabar_replay"] = True
+  result["execution_timeframe"] = "1m"
+  result["trailing_atr_timeframe"] = "1h"
   result["data_provider"] = minute_frame.attrs.get("provider", "CCXT")
   return result
 
