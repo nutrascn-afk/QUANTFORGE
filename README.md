@@ -143,7 +143,8 @@ The predictive logistic model now uses chronological train/calibration/test part
 
 ## Operations, market data and persistence
 
-- `GET /api/operations` exposes paper-only mode, autorun, scan cycle coverage, specialist execution telemetry, Supabase status, configured Gemini key count, and recent errors. It also reports Render's deployed branch and commit SHA so the running service can be compared with the merged GitHub revision.
+- `GET /api/operations` exposes paper-only mode, autorun, scan cycle coverage, specialist execution telemetry, Supabase status, configured Gemini key count, recent errors, current process RSS, memory-pressure classification and market-data cache size. It also reports Render's deployed branch and commit SHA so the running service can be compared with the merged GitHub revision.
+- Public `GET /api/health` additionally reports automatic-scan freshness (`waiting` / `healthy` / `stale`) and memory pressure. The scheduled keepalive check fails on stale scans or critical memory pressure; Render's Free instance has a 512 MiB memory ceiling, so these checks are operational safeguards rather than a 24/7 availability guarantee.
 - `GET /api/research/strategies` exposes research-only strategy candidates.
 - `GET /api/research/macro` exposes cached public FRED indicators (policy rate, 10-year yield, unemployment, CPI, VIX and broad dollar index); the macro specialist receives this context and refreshes it every six hours. These are lagged context indicators, not a release calendar or trading signals.
 - `GET /api/research/fundamentals?symbol=AAPL&market=stock` exposes an on-demand, 24-hour-cached Yahoo Finance fundamental snapshot for stocks and ETFs. Fields may be missing or stale and are not valuation signals.
