@@ -38,3 +38,34 @@ def test_five_loss_cooldown_blocks_for_24_hours():
                            {"level": "normal"}, losses)
     assert result["risk_multiplier"] == 0.0
     assert result["cooldown_remaining_seconds"] > 0
+
+
+def test_drawdown_lock_only_recovers_after_material_equity_recovery():
+    broker = PaperBroker(balance=10000, fee_rate=0, spread_bps=0, slippage_bps=0)
+    broker.cash = 9000.0
+    broker._check_limits()
+    assert broker.lock_reason == "Maximum drawdown reached."
+
+    # A small bounce is insufficient: 9% drawdown remains above the 8%
+    # recovery threshold for a 10% hard drawdown limit.
+    broker.cash = 9100.0
+    broker._check_limits()
+    assert broker.lock_reason == "Maximum drawdown reached."
+
+    # Recovery below 80% of the configured hard limit clears only the
+    # drawdown lock; it does not change any risk limit or reset the peak.
+    broker.cash = 9300.0
+    broker._check_limits()
+    assert broker.lock_reason is None
+    assert broker.peak_equity == 10000.0
+    assert broker.max_drawdown == 0.10
+
+
+def test_drawdown_recovery_does_not_clear_daily_loss_lock():
+    broker = PaperBroker(balance=10000, fee_rate=0, spread_bps=0, slippage_bps=0)
+    broker.cash = 9600.0
+    broker._check_limits()
+    assert broker.lock_reason == "Daily loss limit reached."
+    broker.cash = 9900.0
+    broker._check_limits()
+    assert broker.lock_reason == "Daily loss limit reached."
