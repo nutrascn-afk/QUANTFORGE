@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CRYPTO_EXCHANGE: okx
+      CRYPTO_EXCHANGE: coinbaseexchange
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +37,8 @@ jobs:
       - name: Fetch public market history and run train/holdout research
         run: |
           python scripts/run_strategy_research.py \
-            --exchange okx \
-            --symbol BTC/USDT \
+            --exchange coinbaseexchange \
+            --symbol BTC/USD \
             --days 180 \
             --output artifacts/strategy-research.json
       - name: Upload complete research report
