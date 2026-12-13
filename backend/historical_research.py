@@ -101,7 +101,7 @@ def _run_job(job_id, initial_balance):
                 if curve.empty:
                     raise ValueError("Backtest produced an empty equity curve.")
                 curves.append(curve)
-                price_curves.append((frame["close"] / float(frame["close"].iloc[0]) * allocation).rename(symbol))
+                price_curves.append((frame["close"] / float(frame["close"].iloc[0]) * per_asset_capital).rename(symbol))
                 assets.append({
                     "market": market, "symbol": symbol, "status": "complete",
                     "provider": frame.attrs.get("provider", "unknown"),
@@ -140,11 +140,15 @@ def _run_job(job_id, initial_balance):
     allocation = float(initial_balance) / universe_count
     equity_frames = []
     benchmark_frames = []
-    for asset, curve, prices in zip([a for a in assets if a["status"] == "complete"], curves, price_curves):
-        equity_frames.append((curve / per_asset_capital * allocation).rename(asset["symbol"]))
-        benchmark_frames.append(prices)
-    equity = pd.concat(equity_frames, axis=1).sort_index().ffill().fillna(0).sum(axis=1)
-    benchmark = pd.concat(benchmark_frames, axis=1).sort_index().ffill().fillna(0).sum(axis=1)
+    successful_assets = [a for a in assets if a["status"] == "complete"]
+    common_index = pd.DatetimeIndex(sorted(set().union(*(set(curve.index) for curve in curves))))
+    for asset, curve, prices in zip(successful_assets, curves, price_curves):
+        equity_frames.append(curve.reindex(common_index).ffill().fillna(per_asset_capital).rename(asset["symbol"]))
+        benchmark_frames.append(prices.reindex(common_index).ffill().fillna(per_asset_capital).rename(asset["symbol"]))
+    # Unavailable symbols keep their allocation in cash for the full sample.
+    cash_for_unavailable = per_asset_capital * (universe_count - len(curves))
+    equity = pd.concat(equity_frames, axis=1).sum(axis=1) + cash_for_unavailable
+    benchmark = pd.concat(benchmark_frames, axis=1).sum(axis=1) + cash_for_unavailable
     # Retain monthly points for a compact response and graph.
     monthly = equity.resample("ME").last().dropna()
     benchmark_monthly = benchmark.reindex(monthly.index, method="ffill")
