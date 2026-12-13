@@ -3,6 +3,8 @@ import pandas as pd
 
 from backend.strategy import Signal
 
+# Regression coverage for realized intrabar losses and immediate risk-lock latching.
+
 
 def test_realized_intrabar_stop_loss_latches_daily_lock_before_next_signal(monkeypatch):
     import backend.backtest as backtest
