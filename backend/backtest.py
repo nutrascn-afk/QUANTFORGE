@@ -196,6 +196,7 @@ def run_backtest(
         if i < 61:
             equity_curve.append(cash)
             continue
+        risk_analysis_failed = False
         try:
             forecast = volatility_forecast(data.iloc[:i + 1])
             current_volatility_regime = (
@@ -212,13 +213,16 @@ def run_backtest(
                 regime_confidence=regime_confidence,
             )
         except (ValueError, KeyError, TypeError):
-            volatility_context = {"status": "insufficient_data", "volatility_regime": "stable"}
-            current_volatility_regime = "stable"
+            # Missing/invalid risk context must never be treated as a stable
+            # regime. Fail closed for new entries while preserving open trades.
+            risk_analysis_failed = True
+            volatility_context = {"status": "error", "volatility_regime": "unknown"}
+            current_volatility_regime = "unknown"
             ranked = []
 
         throttle = risk_throttle(
             volatility_context,
-            anomaly={"anomaly": False},
+            anomaly={"anomaly": risk_analysis_failed},
             black_swan={"level": "normal"},
             trade_history=trades,
             now=data.index[i].to_pydatetime() if hasattr(data.index[i], "to_pydatetime") else data.index[i],
