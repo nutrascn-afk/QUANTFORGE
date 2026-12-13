@@ -20,6 +20,7 @@ class Position:
     initial_stop: float | None = None
     best_price: float | None = None
     initial_stop_estimated: bool = False
+    last_processed_bar: str | None = None
 
     def __post_init__(self):
         # Old snapshots stored only the current stop, which may already trail
