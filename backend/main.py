@@ -40,6 +40,7 @@ from .risk_engine import portfolio_risk_report
 from .position_intelligence import assess_position, resolve_bar_exit
 from .persistence_safety import lock_broker_on_restore_failure, cloud_persistence_allows_entries
 from .ai_schedule import daily_review_due
+from .scheduling import next_cycle_sleep
 from .portfolio_budget import dynamic_risk_budget
 from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
@@ -739,12 +740,16 @@ def supervise_open_positions_once():
 
 
 async def position_supervision_loop():
+    loop=asyncio.get_running_loop()
+    interval_seconds=60
     while True:
+        cycle_started=loop.time()
         try:
             await asyncio.to_thread(supervise_open_positions_once)
         except Exception as exc:
             store.log("position_supervision_loop_error",{"error":str(exc)})
-        await asyncio.sleep(60)
+        elapsed=loop.time()-cycle_started
+        await asyncio.sleep(next_cycle_sleep(interval_seconds,elapsed))
 
 @asynccontextmanager
 async def lifespan(app):
