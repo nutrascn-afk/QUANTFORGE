@@ -101,11 +101,15 @@ def _run(universe, settings_snapshot):
                 JOB["progress"] = round(50 * fetched_count / max(len(requested), 1))
                 JOB["completed"] = round(JOB["total"] * JOB["progress"] / 100)
 
-    curves, oos_curves, asset_rows, trade_count = {}, {}, [], 0
+    curves, oos_curves, oos_closes, asset_rows, trade_count = {}, {}, {}, [], 0
     processed_count = 0
     for market, symbol in requested:
         frame = fetched.get((market, symbol))
         if frame is None:
+            processed_count += 1
+            with JOB_LOCK:
+                JOB["progress"] = 50 + round(50 * processed_count / max(len(requested), 1))
+                JOB["completed"] = round(JOB["total"] * JOB["progress"] / 100)
             continue
         try:
             common = {
@@ -128,6 +132,7 @@ def _run(universe, settings_snapshot):
             oos_result = run_backtest(frame, evaluation_start=split, **common)
             oos_curve = _curve_from_result(frame.iloc[split:], oos_result)
             oos_curves[(market, symbol)] = oos_curve
+            oos_closes[(market, symbol)] = frame.close.iloc[split:].astype(float) / float(frame.close.iloc[split])
             trade_count += int(result.get("trades", 0))
             asset_rows.append({
                 "market": market, "symbol": symbol, "status": "complete",
@@ -187,10 +192,7 @@ def _run(universe, settings_snapshot):
     oos_returns = oos_frame.pct_change(fill_method=None)
     oos_portfolio_returns = oos_returns.mean(axis=1, skipna=True).fillna(0.0)
     oos_portfolio_equity = float(settings_snapshot["initial_balance"]) * (1 + oos_portfolio_returns).cumprod()
-    oos_close = pd.DataFrame({
-        key: fetched[key].close.astype(float) / float(fetched[key].close.iloc[0])
-        for key in oos_curves
-    }).sort_index().ffill()
+    oos_close = pd.DataFrame(oos_closes).sort_index().ffill()
     oos_benchmark_returns = oos_close.pct_change(fill_method=None).mean(axis=1, skipna=True).fillna(0.0)
     oos_benchmark_equity = float(settings_snapshot["initial_balance"]) * (1 + oos_benchmark_returns).cumprod()
     market_summary = []
