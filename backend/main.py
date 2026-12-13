@@ -3,6 +3,7 @@ import math
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager,suppress
+from copy import deepcopy
 from threading import Lock,RLock
 import hmac
 import hashlib
@@ -659,6 +660,7 @@ def supervise_open_positions_once():
     global last_position_supervision_cycle
     with broker_lock:
         positions=list(broker.positions.values())
+        initial_state=deepcopy(broker.export_state())
     checked=stale=errors=closed_count=0
     changed=False
     for position in positions:
@@ -728,6 +730,10 @@ def supervise_open_positions_once():
         except Exception as exc:
             errors+=1
             store.log("position_supervision_error",{"symbol":position.symbol,"error":str(exc)})
+    # Persist every broker-state mutation, including adverse mark updates that
+    # do not change best_price or tighten a trailing stop.
+    with broker_lock:
+        changed = changed or broker.export_state() != initial_state
     if changed:
         persist_broker_state()
     summary={"ts":datetime.now(timezone.utc).isoformat(),"positions_seen":len(positions),

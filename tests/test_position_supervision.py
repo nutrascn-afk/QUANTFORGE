@@ -60,3 +60,30 @@ def test_stale_one_minute_data_never_marks_or_closes_positions(monkeypatch):
     assert result["checked"] == 0
     assert result["closed"] == 0
     assert "BTC/USD" in broker.positions
+
+
+def test_adverse_mark_change_is_persisted_without_new_best_price(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone
+
+    broker = PaperBroker(balance=10000, fee_rate=0, spread_bps=0, slippage_bps=0)
+    signal = Signal("BTC/USD", "long", 100, 90, 130, .7, "test", "persistence test")
+    assert broker.open(signal)["opened"]
+    broker.positions["BTC/USD"].best_price = 110.0
+    broker.marks["BTC/USD"] = 107.0
+    persisted = []
+
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles",
+                        lambda *args: market_frame(datetime.now(timezone.utc), price=106.0))
+    monkeypatch.setattr(main.store, "log", lambda *args: None)
+    monkeypatch.setattr(main, "persist_broker_state", lambda: persisted.append(broker.export_state()) or True)
+    monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
+
+    result = main.supervise_open_positions_once()
+
+    assert result["checked"] == 1
+    assert result["closed"] == 0
+    assert broker.positions["BTC/USD"].best_price == 110.0
+    assert broker.marks["BTC/USD"] < 107.0
+    assert len(persisted) == 1
