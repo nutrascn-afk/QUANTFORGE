@@ -42,3 +42,7 @@ The global training-only winner was 1h / `momentum|long_only|trailing`, with a t
 The positive 1h training result did not persist in the untouched holdout. The holdout samples are too small to support a robust profitability claim, especially for 4h and 1d. This is a negative/insufficient result, not evidence of improved profitability.
 
 The complete JSON artifact contains every tested configuration, trade log, and detailed metrics. Historical OHLCV replay cannot guarantee fills or fully reproduce queue position, market impact, financing, or all real-world execution effects.
+
+## Implementation record
+
+The Paper-only safeguards and corrected research tooling were merged to `main` in pull request [#70](https://github.com/nutrascn-afk/QUANTFORGE/pull/70). No research-selected strategy was promoted, no production risk limit was changed, and no Paper account reset was performed.
