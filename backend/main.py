@@ -721,8 +721,9 @@ def supervise_open_positions_once():
             if not missing_history and market_for_symbol(snapshot.symbol) == "crypto":
                 expected_start = last_processed.floor("min") + pd.Timedelta(minutes=1)
                 expected_end = pd.Timestamp(completed.index[-1])
-                expected = pd.date_range(expected_start, expected_end, freq="min", tz="UTC")
-                actual = pd.DatetimeIndex(completed.index).tz_convert("UTC")
+                expected = pd.date_range(expected_start, expected_end, freq="min")
+                actual = pd.DatetimeIndex(completed.index)
+                actual = actual.tz_localize("UTC") if actual.tz is None else actual.tz_convert("UTC")
                 missing = expected.difference(actual)
                 missing_history = len(missing) > 0
             if missing_history:
