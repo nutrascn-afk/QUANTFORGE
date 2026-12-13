@@ -83,3 +83,27 @@ def test_router_does_not_discard_momentum_when_volatility_expands():
     momentum = _signal("MOMENTUM_ROC_EMA", "long", confidence=0.66)
     ranked = route_signals([momentum], "bullish", "expanding", 0.9)
     assert momentum in ranked
+
+
+def test_real_ema_crossover_survives_sideways_router():
+    from backend.strategies import trend_signal
+
+    x = np.arange(40)
+    close = np.concatenate([
+        np.linspace(110.0, 90.0, 80),
+        90.0 + 0.12 * x + 1.5 * np.sin(x * 0.7),
+    ])
+    index = pd.date_range("2026-01-01", periods=len(close), freq="h", tz="UTC")
+    frame = pd.DataFrame({
+        "open": close,
+        "high": close + 0.5,
+        "low": close - 0.5,
+        "close": close,
+        "volume": 1000.0,
+    }, index=index)
+
+    candidate = trend_signal(frame, "TEST")
+    assert candidate is not None
+    assert candidate.strategy == "TREND_EMA_RSI"
+    ranked = route_signals([candidate], "sideways", "stable", 0.9)
+    assert candidate in ranked
