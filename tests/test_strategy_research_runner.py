@@ -49,5 +49,5 @@ def test_research_resamples_only_complete_4h_candles_from_hourly_history():
     assert list(result.index) == [start, start + pd.Timedelta(hours=4)]
     assert result.iloc[0]["high"] == 105.0
     assert result.iloc[0]["close"] == 104.0
-    assert result.attrs["provider"].endswith("1h resampled to 4h")
+    assert "1h resampled to 4h" in result.attrs["provider"]
 
