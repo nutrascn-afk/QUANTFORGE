@@ -107,3 +107,33 @@ def test_real_ema_crossover_survives_sideways_router():
     assert candidate.strategy == "TREND_EMA_RSI"
     ranked = route_signals([candidate], "sideways", "stable", 0.9)
     assert candidate in ranked
+
+
+def test_live_pipeline_and_backtest_engine_rank_the_same_ema_candidates():
+    from backend.engine import generate_ranked_candidates, rank_candidates
+    from backend.strategies import generate_all_signals
+
+    x = np.arange(40)
+    close = np.concatenate([
+        np.linspace(110.0, 90.0, 80),
+        90.0 + 0.12 * x + 1.5 * np.sin(x * 0.7),
+    ])
+    index = pd.date_range("2026-01-01", periods=len(close), freq="h", tz="UTC")
+    frame = pd.DataFrame({
+        "open": close,
+        "high": close + 0.5,
+        "low": close - 0.5,
+        "close": close,
+        "volume": 1000.0,
+    }, index=index)
+
+    regime, volatility, confidence = "sideways", "stable", 0.9
+    live_signals = generate_all_signals(frame, "TEST")
+    live_eligible, _ = route_signals(live_signals, regime, volatility)
+    live_ranked, _ = rank_candidates(live_eligible, regime, volatility, confidence)
+
+    _, backtest_ranked, _ = generate_ranked_candidates(
+        frame, "TEST", regime, volatility, confidence
+    )
+    assert [s.strategy for s in live_ranked] == [s.strategy for s in backtest_ranked]
+    assert [s.side for s in live_ranked] == [s.side for s in backtest_ranked]
