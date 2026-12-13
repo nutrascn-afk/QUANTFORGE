@@ -435,6 +435,7 @@ def run_intrabar_backtest(
     spread_bps=2,
     slippage_bps=3,
     risk_fraction=.005,
+    max_exposure=.25,
     max_daily_loss=.03,
     max_drawdown=.10,
     *,
@@ -492,6 +493,7 @@ def run_intrabar_backtest(
     spread_bps = _finite_parameter("spread_bps", spread_bps, 0, 1000)
     slippage_bps = _finite_parameter("slippage_bps", slippage_bps, 0, 1000)
     risk_fraction = _finite_parameter("risk_fraction", risk_fraction, 0, .1, inclusive_low=False)
+    max_exposure = _finite_parameter("max_exposure", max_exposure, 0, 1, inclusive_low=False)
     max_daily_loss = _finite_parameter("max_daily_loss", max_daily_loss, 0, .5, inclusive_low=False)
     max_drawdown = _finite_parameter("max_drawdown", max_drawdown, 0, .9, inclusive_low=False)
 
