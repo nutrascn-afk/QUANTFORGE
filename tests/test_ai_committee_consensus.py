@@ -74,3 +74,42 @@ def test_failed_provider_does_not_count_as_independent_provider():
     assert result["status"] == "partial"
     assert result["provider_count"] == 1
     assert result["consensus"] == "insufficient_data"
+
+
+def test_gemini_scalar_risk_fields_are_valid_advisory_votes():
+    report = json.dumps({
+        "assessment": "La señal requiere cautela.",
+        "strongest_evidence": "La vela cerrada confirma el patrón.",
+        "main_risks": "Volatilidad elevada y datos macro incompletos.",
+        "missing_information": "Falta profundidad de libro y confirmación intermercado.",
+        "verdict": "review_only",
+    })
+    result = aggregate_ai_committee(
+        {"reviews": [
+            {"role": "quant_strategist", "status": "complete", "report": report},
+            {"role": "risk_officer", "status": "complete", "report": report},
+        ]},
+        {},
+    )
+    assert result["status"] == "partial"
+    assert result["provider_count"] == 1
+    assert result["reviewer_count"] == 2
+    assert result["consensus"] == "review_only"
+    assert result["order_authorization"] is False
+
+
+def test_committee_rejects_non_text_risk_fields_even_with_valid_verdict():
+    report = json.dumps({
+        "assessment": "Review",
+        "strongest_evidence": "Paper evidence",
+        "main_risks": {"risk": "untrusted"},
+        "missing_information": ["missing"],
+        "verdict": "review_only",
+    })
+    result = aggregate_ai_committee(
+        {"reviews": [{"role": "risk_officer", "status": "complete", "report": report}]},
+        {},
+    )
+    assert result["status"] == "unavailable"
+    assert result["reviewer_count"] == 0
+    assert result["failed_or_invalid_reviews"][0]["reason"] == "invalid_schema"

@@ -83,3 +83,32 @@ def test_twelve_data_does_not_retry_permanent_client_errors(monkeypatch):
         provider.fetch_candles("EUR/USD", "1h", 60, "test-key")
 
     assert len(calls) == 1
+
+
+def test_twelve_data_http_errors_never_expose_query_api_key(monkeypatch):
+    import httpx
+    import backend.twelvedata as provider
+
+    def fake_get(*args, **kwargs):
+        request = httpx.Request(
+            "GET",
+            "https://api.twelvedata.com/time_series?symbol=ZC%3DF&apikey=private-test-key",
+        )
+        return httpx.Response(404, request=request)
+
+    monkeypatch.setattr(provider.httpx, "get", fake_get)
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        provider.fetch_candles("ZC=F", "1h", 60, "private-test-key")
+
+    assert "private-test-key" not in str(caught.value)
+    assert "Twelve Data HTTP 404" in str(caught.value)
+
+
+def test_twelve_data_error_payload_redacts_credentials():
+    with pytest.raises(RuntimeError) as caught:
+        parse_time_series({
+            "status": "error",
+            "message": "Invalid request apikey=private-test-key",
+        })
+    assert "private-test-key" not in str(caught.value)
+    assert "[REDACTED]" in str(caught.value)

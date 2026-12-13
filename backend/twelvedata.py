@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 import pandas as pd
 import httpx
@@ -18,6 +19,9 @@ def parse_time_series(payload: dict) -> pd.DataFrame:
         raise ValueError("Twelve Data returned an invalid response.")
     if payload.get("status") == "error":
         message = str(payload.get("message") or "provider rejected the request")
+        # Provider messages are untrusted and may echo request parameters.
+        message = re.sub(r"(?i)(api[_-]?key|apikey|token)=([^&\s]+)",
+                         r"\1=[REDACTED]", message)
         raise RuntimeError("Twelve Data: " + message[:180])
     values = payload.get("values")
     if not isinstance(values, list) or not values:
@@ -80,7 +84,25 @@ def fetch_candles(symbol: str, timeframe: str, limit: int, api_key: str, timeout
                         delay = 2 ** attempt
                     time.sleep(delay)
                     continue
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                # httpx includes the full request URL in HTTPStatusError text.
+                # The API key is a query parameter, so never propagate that URL
+                # into application logs or the persistent event history.
+                safe_request = httpx.Request(
+                    "GET", "https://api.twelvedata.com/time_series"
+                )
+                safe_response = httpx.Response(
+                    exc.response.status_code,
+                    headers={"content-type": "application/json"},
+                    request=safe_request,
+                )
+                raise httpx.HTTPStatusError(
+                    f"Twelve Data HTTP {exc.response.status_code}",
+                    request=safe_request,
+                    response=safe_response,
+                ) from None
             break
         except (httpx.TimeoutException, httpx.NetworkError):
             if attempt >= 2:
