@@ -129,7 +129,7 @@ def test_live_pipeline_and_backtest_engine_rank_the_same_ema_candidates():
 
     regime, volatility, confidence = "sideways", "stable", 0.9
     live_signals = generate_all_signals(frame, "TEST")
-    live_eligible, _ = route_signals(live_signals, regime, volatility)
+    live_eligible = route_signals(live_signals, regime, volatility)
     live_ranked, _ = rank_candidates(live_eligible, regime, volatility, confidence)
 
     _, backtest_ranked, _ = generate_ranked_candidates(
