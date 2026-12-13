@@ -711,18 +711,27 @@ def supervise_open_positions_once():
                 if snapshot.last_processed_bar else opened_at)
             last_processed=(last_processed.tz_localize("UTC") if last_processed.tzinfo is None
                             else last_processed.tz_convert("UTC"))
-            # Never silently skip bars when the provider's 2,000-candle
-            # response window no longer reaches the last processed timestamp.
+            # Fail closed if the provider cannot cover the last persisted bar.
             oldest_bar=pd.Timestamp(completed.index[0])
             if oldest_bar.tzinfo is None:
                 oldest_bar=oldest_bar.tz_localize("UTC")
-            if last_processed < oldest_bar-pd.Timedelta(minutes=1):
+            missing_history = last_processed < oldest_bar-pd.Timedelta(minutes=1)
+            # Crypto trades continuously. Detect internal missing 1m bars too, not
+            # just a truncated provider window; traditional markets have session gaps.
+            if not missing_history and market_for_symbol(snapshot.symbol) == "crypto":
+                expected_start = last_processed.floor("min") + pd.Timedelta(minutes=1)
+                expected_end = pd.Timestamp(completed.index[-1])
+                expected = pd.date_range(expected_start, expected_end, freq="min", tz="UTC")
+                actual = pd.DatetimeIndex(completed.index).tz_convert("UTC")
+                missing = expected.difference(actual)
+                missing_history = len(missing) > 0
+            if missing_history:
                 history_gaps+=1
                 errors+=1
                 store.log("position_supervision_history_gap",{
                     "symbol":snapshot.symbol,"last_processed_bar":last_processed.isoformat(),
                     "oldest_available_bar":oldest_bar.isoformat(),
-                    "detail":"Minute history gap exceeds provider retrieval window; position is not advanced."
+                    "detail":"Required minute history is incomplete; position is not advanced."
                 })
                 continue
             pending=completed.loc[(completed.index > opened_at) & (completed.index > last_processed)]
