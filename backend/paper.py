@@ -351,6 +351,37 @@ class PaperBroker:
         self._check_limits()
         return {"closed": True, **trade}
 
+    def release_drawdown_lock(self, acknowledged=False):
+        """Explicitly release a latched drawdown lock only after a safe recovery.
+
+        This is deliberately not automatic. The operator must acknowledge the
+        release, all positions must be flat, equity must recover below 80% of
+        the configured drawdown threshold, and the daily-loss limit must not
+        currently be breached. Risk limits and the historical equity peak are
+        never reset by this operation.
+        """
+        if not acknowledged:
+            return {"released": False, "reason": "Explicit operator acknowledgement is required."}
+        if self.lock_reason != "Maximum drawdown reached.":
+            return {"released": False, "reason": "No recoverable drawdown lock is active."}
+        if self.positions:
+            return {"released": False, "reason": "Close all paper positions before reviewing drawdown recovery."}
+        equity = self._equity()
+        if not math.isfinite(equity) or equity <= 0:
+            return {"released": False, "reason": "Portfolio equity is invalid; emergency lock remains active."}
+        drawdown = (self.peak_equity - equity) / max(self.peak_equity, 1.0)
+        daily_loss = (self.day_start_equity - equity) / max(self.day_start_equity, 1.0)
+        if drawdown >= self.max_drawdown * 0.80:
+            return {"released": False, "reason": "Equity has not recovered below 80% of the configured drawdown limit.",
+                    "drawdown_pct": round(max(0.0, drawdown), 4)}
+        if daily_loss >= self.max_daily_loss:
+            return {"released": False, "reason": "Daily loss lock must clear at the next UTC day before drawdown release.",
+                    "daily_loss_pct": round(max(0.0, daily_loss), 4)}
+        self.lock_reason = None
+        return {"released": True, "reason": "Drawdown lock explicitly released after verified recovery.",
+                "equity": round(equity, 2), "drawdown_pct": round(max(0.0, drawdown), 4),
+                "risk_limits_unchanged": True}
+
     def _check_limits(self):
         today = datetime.now(timezone.utc).date()
         equity = self._equity()
@@ -369,10 +400,3 @@ class PaperBroker:
             self.lock_reason = "Daily loss limit reached."
         elif drawdown >= self.max_drawdown:
             self.lock_reason = "Maximum drawdown reached."
-        elif (self.lock_reason == "Maximum drawdown reached."
-              and drawdown < self.max_drawdown * 0.80):
-            # Require a meaningful recovery before reopening entries. The
-            # 20% hysteresis prevents repeated lock/unlock oscillation around
-            # the hard drawdown threshold. Daily and emergency locks are not
-            # cleared by this path.
-            self.lock_reason = None
