@@ -799,7 +799,10 @@ def supervise_open_positions_once():
                     continue
                 with broker_lock:
                     current=broker.positions.get(snapshot.symbol)
-                    if current is None:
+                    # A reset/close/reopen may replace the broker position while
+                    # history is being fetched. Never apply an old position's
+                    # pending bars to a newly opened position with the same symbol.
+                    if current is not snapshot:
                         break
                     bar_exit=resolve_exit(current,open_price,high_price,low_price)
                     if bar_exit.get("status")=="invalid_data":
