@@ -105,8 +105,10 @@ def test_intrabar_replay_accepts_partial_current_signal_interval(monkeypatch):
         lambda *args, **kwargs: ([], [], {"status": "no_valid_candidates"}))
     monkeypatch.setattr(backtest, "volatility_forecast",
         lambda frame: {"volatility_regime": "stable"})
+    context_ends = []
     monkeypatch.setattr(backtest, "market_regime",
-        lambda frame: {"regime": "unknown", "confidence": 0.0})
+        lambda frame: context_ends.append(frame.index[-1]) or
+            {"regime": "unknown", "confidence": 0.0})
     monkeypatch.setattr(backtest, "anomaly_detection",
         lambda frame: {"anomaly": False})
     monkeypatch.setattr(backtest, "black_swan_risk",
@@ -121,4 +123,6 @@ def test_intrabar_replay_accepts_partial_current_signal_interval(monkeypatch):
 
     assert result["trades"] == 0
     assert result["data_end"] == str(minute_index[-1])
+    assert context_ends
+    assert all(timestamp < signal_index[-1] for timestamp in context_ends)
 
