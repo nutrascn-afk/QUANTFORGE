@@ -158,6 +158,8 @@ def run_backtest(
                     "signal_time": position["signal_time"],
                     "entry_time": str(data.index[i]),
                     "exit_time": str(data.index[i]),
+                    "closed_at": str(data.index[i]),
+                    "risk_multiplier": position["risk_multiplier"],
                 })
                 position = None
             else:
@@ -255,7 +257,7 @@ def run_backtest(
 
         equity = cash
         decision = calculate_position_size(
-            equity, entry, stop, risk_fraction,
+            equity, entry, stop, risk_fraction * risk_multiplier,
             max_exposure=0.25, current_exposure=0.0,
         )
         if not decision.allowed:
@@ -277,6 +279,7 @@ def run_backtest(
             "target": target, "initial_stop": stop, "best_price": entry,
             "quantity": quantity, "margin": margin, "entry_fee": entry_fee,
             "entry_index": i, "signal_time": signal_time,
+            "risk_multiplier": risk_multiplier,
         }
         # The next-bar open is the simulated fill. Conservatively inspect the
         # remainder of that same OHLC bar for a stop/target touch rather than
@@ -304,6 +307,8 @@ def run_backtest(
                 "exit_reason": entry_bar_exit["reason"], "bars_held": 0,
                 "signal_time": position["signal_time"],
                 "entry_time": str(data.index[i]), "exit_time": str(data.index[i]),
+                "closed_at": str(data.index[i]),
+                "risk_multiplier": position["risk_multiplier"],
             })
             position = None
             equity_curve.append(cash)
