@@ -1826,7 +1826,7 @@ def close(symbol:str):
 
 @app.post("/api/close-current/{symbol:path}")
 def close_current(symbol:str):
-    """Manually close a paper position at a fresh quote, or its last saved mark."""
+    """Manually close a paper position only at a fresh completed one-minute quote."""
     with broker_lock:
         if symbol not in broker.positions:
             raise HTTPException(404,"No open paper position for this symbol.")
@@ -1845,8 +1845,7 @@ def close_current(symbol:str):
                     price=candidate
                     price_source="fresh_1m_close"
     except Exception:
-        # A manual paper close remains possible if the provider is unavailable,
-        # but the UI must disclose that it used the last stored mark.
+        # Fail closed rather than inventing or accepting a caller-provided price.
         pass
 
     if price is None:
