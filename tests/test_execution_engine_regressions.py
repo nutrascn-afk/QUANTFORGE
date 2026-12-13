@@ -74,3 +74,22 @@ def test_drawdown_lock_cannot_be_released_with_open_positions():
     assert result["released"] is False
     assert "Close all paper positions" in result["reason"]
     assert broker.lock_reason == "Maximum drawdown reached."
+
+
+def test_five_loss_cooldown_uses_simulated_time_in_backtests():
+    losses = [
+        {"pnl": -1.0, "closed_at": "2025-01-01T00:00:00+00:00"}
+        for _ in range(5)
+    ]
+    still_blocked = risk_throttle(
+        {"volatility_regime": "stable"}, {"anomaly": False},
+        {"level": "normal"}, losses,
+        now=datetime.fromisoformat("2025-01-01T23:00:00+00:00"),
+    )
+    recovered = risk_throttle(
+        {"volatility_regime": "stable"}, {"anomaly": False},
+        {"level": "normal"}, losses,
+        now=datetime.fromisoformat("2025-01-02T01:00:00+00:00"),
+    )
+    assert still_blocked["risk_multiplier"] == 0.0
+    assert recovered["risk_multiplier"] == 0.25
