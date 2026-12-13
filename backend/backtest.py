@@ -117,7 +117,7 @@ def run_backtest(
     total_fees = 0.0
     active_bars = 0
     cost = (spread_bps + slippage_bps) / 10000.0
-    start_index = max(61, min(evaluation_start, len(data) - 1))
+    start_index = min(evaluation_start, len(data) - 1)
 
     for i in range(start_index, len(data)):
         row = data.iloc[i]
