@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CRYPTO_EXCHANGE: binance
+      CRYPTO_EXCHANGE: okx
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
       - name: Fetch public market history and run train/holdout research
         run: |
           python scripts/run_strategy_research.py \
-            --exchange binance \
+            --exchange okx \
             --symbol BTC/USDT \
             --days 180 \
             --output artifacts/strategy-research.json
