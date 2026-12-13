@@ -54,3 +54,31 @@ def test_research_resamples_complete_4h_and_preserves_current_partial_marker():
     assert result.iloc[-1]["open"] == 108.0
     assert "1h resampled to 4h" in result.attrs["provider"]
 
+def test_research_fetch_history_falls_back_to_hourly_when_4h_unsupported():
+    from scripts.run_strategy_research import fetch_history
+
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    index = pd.date_range(start, periods=9, freq="1h")
+    hourly = pd.DataFrame({
+        "open": [100.0 + i for i in range(9)],
+        "high": [102.0 + i for i in range(9)],
+        "low": [99.0 + i for i in range(9)],
+        "close": [101.0 + i for i in range(9)],
+        "volume": [10.0] * 9,
+    }, index=index)
+    hourly.attrs["provider"] = "CCXT/test"
+
+    class FakeMarketData:
+        def candles_since(self, symbol, market, timeframe, **kwargs):
+            if timeframe == "4h":
+                raise RuntimeError("coinbaseexchange Unsupported granularity")
+            assert timeframe == "1h"
+            return hourly
+
+    result = fetch_history(
+        FakeMarketData(), "BTC/USD", "4h",
+        start, start + pd.Timedelta(hours=8), max_bars=100,
+    )
+    assert len(result) == 3
+    assert result.index[-1] == start + pd.Timedelta(hours=8)
+
