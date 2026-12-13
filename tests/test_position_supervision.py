@@ -34,7 +34,6 @@ def test_fresh_one_minute_bar_closes_target_without_waiting_for_full_market_scan
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
     monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
-    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
     monkeypatch.setattr(main.store, "log", lambda kind, payload: events.append((kind, payload)))
     monkeypatch.setattr(main, "persist_broker_state", lambda: True)
     monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
