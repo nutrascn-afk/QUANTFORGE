@@ -660,6 +660,19 @@ def run_intrabar_backtest(
                     raise ValueError(f"Invalid 1m exit data at {timestamp}.")
                 if result.get("status") == "exit":
                     close_position(float(result["price"]), result["reason"], timestamp, minute_cursor)
+                    # Re-evaluate hard risk locks against realized cash immediately.
+                    # The candle may recover before its close after an intrabar stop;
+                    # using only its close mark can otherwise permit a fresh entry
+                    # at the next signal boundary after the realized loss breached
+                    # the daily-loss or latched drawdown limit.
+                    realized_equity = cash
+                    peak_equity = max(peak_equity, realized_equity)
+                    realized_daily_loss = (day_start_equity - realized_equity) / max(day_start_equity, 1)
+                    realized_drawdown = (peak_equity - realized_equity) / max(peak_equity, 1)
+                    if realized_daily_loss >= max_daily_loss:
+                        hard_lock_reason = "Daily loss limit reached."
+                    elif realized_drawdown >= max_drawdown:
+                        hard_lock_reason = "Maximum drawdown reached."
                 else:
                     favourable = high if position["side"] == "long" else low
                     if position["side"] == "long":
