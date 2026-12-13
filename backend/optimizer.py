@@ -148,6 +148,66 @@ def _walk_forward_symbol(data, params, initial_balance, fee_rate, spread_bps,
     }
 
 
+
+def _assess_oos_consistency(symbol_results, selected_symbols, total_oos_trades):
+    """Require repeatable, per-symbol OOS evidence before human review.
+
+    This is deliberately a research gate, not an activation rule. It prevents
+    one high-activity symbol from masking weak or losing results elsewhere.
+    """
+    selected_symbols = list(selected_symbols or [])
+    valid = [item for item in (symbol_results or []) if isinstance(item, dict)
+             and isinstance(item.get("walk_forward"), dict)]
+    by_symbol = {str(item.get("symbol", "")): item["walk_forward"] for item in valid}
+    coverage_complete = bool(selected_symbols) and all(
+        symbol in by_symbol for symbol in selected_symbols
+    )
+    minimum_trades_per_symbol = 5
+    required_positive_folds = 2
+    max_drawdown_degradation = 0.005  # 0.5 percentage points, as a fraction.
+
+    checks = []
+    for symbol in selected_symbols:
+        wf = by_symbol.get(symbol)
+        if wf is None:
+            checks.append({"symbol": symbol, "eligible": False,
+                           "reason": "missing_out_of_sample_validation"})
+            continue
+        trades = int(wf.get("oos_trades", 0) or 0)
+        positive_folds = int(wf.get("positive_folds", 0) or 0)
+        folds = len(wf.get("folds", []))
+        expectancy = float(wf.get("expectancy", 0) or 0)
+        candidate_return = float(wf.get("average_return_pct", 0) or 0)
+        baseline_return = float(wf.get("baseline_average_return_pct", 0) or 0)
+        candidate_dd = float(wf.get("average_max_drawdown", 1) or 0)
+        baseline_dd = float(wf.get("baseline_average_max_drawdown", 1) or 0)
+        reasons = []
+        if trades < minimum_trades_per_symbol:
+            reasons.append("insufficient_symbol_oos_trades")
+        if folds < 3 or positive_folds < required_positive_folds:
+            reasons.append("insufficient_positive_fold_consistency")
+        if expectancy <= 0:
+            reasons.append("non_positive_net_expectancy")
+        if candidate_return <= baseline_return:
+            reasons.append("did_not_beat_symbol_baseline")
+        if candidate_dd > baseline_dd + max_drawdown_degradation:
+            reasons.append("drawdown_degradation_exceeds_0_5pp")
+        checks.append({"symbol": symbol, "eligible": not reasons, "reasons": reasons})
+
+    minimum_total_trades = max(20, minimum_trades_per_symbol * len(selected_symbols))
+    enough_total = int(total_oos_trades or 0) >= minimum_total_trades
+    consistent = coverage_complete and all(item["eligible"] for item in checks)
+    return {
+        "eligible_for_human_review": bool(enough_total and consistent),
+        "coverage_complete": coverage_complete,
+        "enough_total_trades": enough_total,
+        "minimum_total_trades": minimum_total_trades,
+        "minimum_trades_per_symbol": minimum_trades_per_symbol,
+        "required_positive_folds_per_symbol": required_positive_folds,
+        "max_drawdown_degradation": max_drawdown_degradation,
+        "per_symbol_checks": checks,
+    }
+
 def evaluate_experiments(market_data, symbols, market, timeframe, initial_balance,
                          fee_rate, spread_bps, slippage_bps, risk_fraction, experiments):
     output=[]
@@ -179,15 +239,16 @@ def evaluate_experiments(market_data, symbols, market, timeframe, initial_balanc
         avg_drawdown=(sum(item["walk_forward"]["average_max_drawdown"] for item in valid)/len(valid)) if valid else 1
         baseline_drawdown=(sum(item["walk_forward"]["baseline_average_max_drawdown"] for item in valid)/len(valid)) if valid else 1
         avg_expectancy=(sum(item["walk_forward"]["expectancy"] for item in valid)/len(valid)) if valid else 0
-        enough=coverage_complete and total_oos_trades>=20
-        improved=coverage_complete and avg_return>baseline_return and avg_drawdown<=baseline_drawdown+0.02 and avg_expectancy>0
+        evidence_gate=_assess_oos_consistency(symbol_results, selected_symbols, total_oos_trades)
+        enough=evidence_gate["enough_total_trades"]
+        improved=evidence_gate["eligible_for_human_review"]
         status="candidate_only"
-        if enough and improved:
+        if improved:
             status="eligible_for_human_review"
         elif not enough:
             status="insufficient_out_of_sample_trades"
-        elif not improved:
-            status="did_not_beat_walk_forward_baseline"
+        else:
+            status="did_not_meet_consistent_out_of_sample_gate"
         output.append({
             **experiment,"status":status,
             "walk_forward":{
@@ -198,6 +259,7 @@ def evaluate_experiments(market_data, symbols, market, timeframe, initial_balanc
                 "baseline_average_max_drawdown":round(baseline_drawdown,4),
                 "average_expectancy":round(avg_expectancy,2),
                 "all_symbols_validated":coverage_complete,
+                "evidence_gate":evidence_gate,
             },
             "symbols":symbol_results,
             "note":"Walk-forward eligibility is research-only. No configuration is automatically activated; small samples and historical results do not prove future profitability.",
