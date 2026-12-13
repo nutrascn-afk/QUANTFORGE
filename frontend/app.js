@@ -144,6 +144,18 @@ function exportCsv(){
 }
 el("historicalStart")?.addEventListener("click",start);
 el("historicalExport")?.addEventListener("click",exportCsv);
-api("/api/research/historical/universe").then(u=>{const target=el("historicalUniverse");if(target)target.innerHTML=Object.entries(u.markets).map(([m,s])=>'<div style="margin:5px 0"><b>'+m.toUpperCase()+'</b> · '+s.length+' activos</div>').join("")+'<small>56 símbolos de la watchlist configurada actualmente; no equivale a todos los activos mundiales ni incluye automáticamente valores excluidos o deslistados.</small>'}).catch(e=>{if(el("historicalUniverse"))el("historicalUniverse").textContent=e.message});
+const target=el("historicalUniverse");
+if(target&&typeof MARKET_INSTRUMENTS!=="undefined")target.innerHTML=Object.entries(MARKET_INSTRUMENTS).map(([m,s])=>'<div style="margin:5px 0"><b>'+m.toUpperCase()+'</b> · '+s.length+' activos</div>').join("")+'<small>56 símbolos de la watchlist configurada actualmente; no equivale a todos los activos mundiales ni incluye automáticamente valores excluidos o deslistados.</small>';
+function exportTrades(){
+ if(!lastReport)return;
+ const trades=lastReport.trade_log||[];
+ if(!trades.length){status("No hay operaciones cerradas que exportar.");return}
+ const keys=["market","symbol","strategy","side","signal_time","entry_time","exit_time","entry","exit","quantity","pnl","gross_pnl","fees","exit_reason","bars_held","risk_multiplier"];
+ const rows=[keys,...trades.map(t=>keys.map(k=>t[k]??""))];
+ const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\\n");
+ const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="quantforge-historical-trades.csv";a.click();URL.revokeObjectURL(url);
+}
+el("historicalExportTrades")?.addEventListener("click",exportTrades);
+
 window.addEventListener("resize",()=>{if(lastReport)drawHistoricalCurve(lastReport.equity_curve||[])});
 })();
