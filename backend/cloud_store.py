@@ -174,7 +174,10 @@ class SupabasePersistence:
         """
         if not self.enabled:
             raise RuntimeError("Supabase persistence is required to archive the Paper account.")
-        archive_id = archive_id or str(uuid.uuid4())
+        try:
+            archive_id = str(uuid.UUID(str(archive_id))) if archive_id else str(uuid.uuid4())
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("archive_id must be a valid UUID.") from exc
         archived_at = datetime.now(timezone.utc).isoformat()
         payload = {
             "archive_id": archive_id,
@@ -185,17 +188,17 @@ class SupabasePersistence:
         self._request(
             "POST", "quantforge_events",
             headers={"Prefer": "return=representation"},
-            json={"event_key": f"paper-archive:{archive_id}", "ts": archived_at,
+            json={"event_key": archive_id, "ts": archived_at,
                   "kind": "paper_account_archive", "payload": payload},
         )
         response = self._request(
             "GET", "quantforge_events",
-            params={"event_key": f"eq.paper-archive:{archive_id}",
+            params={"event_key": f"eq.{archive_id}",
                     "kind": "eq.paper_account_archive", "select": "event_key,kind,payload",
                     "limit": "1"},
         )
         rows = response.json()
-        if not rows or rows[0].get("event_key") != f"paper-archive:{archive_id}":
+        if not rows or str(rows[0].get("event_key")) != archive_id:
             raise RuntimeError("Paper account archive could not be verified after writing.")
         stored = rows[0].get("payload") or {}
         if stored.get("archive_id") != archive_id or stored.get("broker_snapshot") != snapshot:
