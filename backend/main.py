@@ -683,7 +683,7 @@ def supervise_open_positions_once():
     with broker_lock:
         positions=list(broker.positions.values())
         initial_state=deepcopy(broker.export_state())
-    checked=stale=errors=closed_count=processed=0
+    checked=stale=errors=closed_count=processed=history_gaps=0
     changed=False
     for snapshot in positions:
         try:
@@ -703,6 +703,20 @@ def supervise_open_positions_once():
                 if snapshot.last_processed_bar else opened_at)
             last_processed=(last_processed.tz_localize("UTC") if last_processed.tzinfo is None
                             else last_processed.tz_convert("UTC"))
+            # Never silently skip bars when the provider's 2,000-candle
+            # response window no longer reaches the last processed timestamp.
+            oldest_bar=pd.Timestamp(completed.index[0])
+            if oldest_bar.tzinfo is None:
+                oldest_bar=oldest_bar.tz_localize("UTC")
+            if last_processed < oldest_bar-pd.Timedelta(minutes=1):
+                history_gaps+=1
+                errors+=1
+                store.log("position_supervision_history_gap",{
+                    "symbol":snapshot.symbol,"last_processed_bar":last_processed.isoformat(),
+                    "oldest_available_bar":oldest_bar.isoformat(),
+                    "detail":"Minute history gap exceeds provider retrieval window; position is not advanced."
+                })
+                continue
             pending=completed.loc[(completed.index > opened_at) & (completed.index > last_processed)]
             if pending.empty:
                 continue
@@ -782,7 +796,7 @@ def supervise_open_positions_once():
         persist_broker_state()
     summary={"ts":datetime.now(timezone.utc).isoformat(),"positions_seen":len(positions),
              "checked":checked,"processed_bars":processed,"stale_data":stale,
-             "errors":errors,"closed":closed_count,"interval_seconds":60,
+             "errors":errors,"history_gaps":history_gaps,"closed":closed_count,"interval_seconds":60,
              "exit_timeframe":"1m","trailing_atr_timeframe":"1h","mode":"paper-only"}
     last_position_supervision_cycle=summary
     if positions or errors or stale:
