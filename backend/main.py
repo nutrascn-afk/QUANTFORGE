@@ -678,6 +678,41 @@ async def auto_scan_loop():
         await asyncio.sleep(max(1.0,settings.scan_interval_seconds-elapsed))
 
 
+def _fetch_complete_minute_history(symbol, market, since, until=None, max_pages=100):
+    """Page all required 1m bars; never silently truncate a long outage."""
+    if not hasattr(market_data, "candles_since"):
+        return market_data.candles(symbol, market, "1m", 2000)
+    cursor = pd.Timestamp(since)
+    cursor = cursor.tz_localize("UTC") if cursor.tzinfo is None else cursor.tz_convert("UTC")
+    end = pd.Timestamp.now(tz="UTC").floor("min") if until is None else pd.Timestamp(until)
+    end = end.tz_localize("UTC") if end.tzinfo is None else end.tz_convert("UTC")
+    frames = []
+    for _ in range(max_pages):
+        page = market_data.candles_since(
+            symbol, market, "1m", since=cursor, until=end, max_bars=50000
+        )
+        if page is None or page.empty:
+            break
+        page = page.sort_index()
+        frames.append(page)
+        last_stamp = pd.Timestamp(page.index[-1])
+        last_stamp = last_stamp.tz_localize("UTC") if last_stamp.tzinfo is None else last_stamp.tz_convert("UTC")
+        next_cursor = last_stamp + pd.Timedelta(minutes=1)
+        if next_cursor <= cursor or next_cursor > end:
+            break
+        cursor = next_cursor
+        if len(page) < 50000:
+            # A provider may impose a smaller page limit. Continue until it
+            # returns no newer rows; a short page alone is not end-of-history.
+            continue
+    if not frames:
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
+                            index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+    result = pd.concat(frames).sort_index()
+    result = result.loc[~result.index.duplicated(keep="last")]
+    return result
+
+
 def supervise_open_positions_once():
     """Process every unprocessed completed 1m candle in order; trailing ATR is hourly."""
     global last_position_supervision_cycle
@@ -689,13 +724,9 @@ def supervise_open_positions_once():
     for snapshot in positions:
         try:
             since = snapshot.last_processed_bar or snapshot.opened_at
-            if hasattr(market_data, "candles_since"):
-                frame = market_data.candles_since(
-                    snapshot.symbol, market_for_symbol(snapshot.symbol), "1m",
-                    since=since, max_bars=20000,
-                )
-            else:
-                frame = market_data.candles(snapshot.symbol, market_for_symbol(snapshot.symbol), "1m", 2000)
+            frame = _fetch_complete_minute_history(
+                snapshot.symbol, market_for_symbol(snapshot.symbol), since
+            )
             if frame is None or len(frame)<2:
                 errors+=1
                 continue
