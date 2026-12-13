@@ -82,7 +82,8 @@ Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `
 
 ## API principal
 - `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/ai/keys`, `/api/ai/committee`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
-- `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`\n- `POST /api/risk/unlock-drawdown?acknowledge=true` permite solicitar la liberación explícita de un bloqueo por drawdown solo con cuenta sin posiciones, recuperación suficiente y guardado durable correcto; nunca reinicia el máximo histórico ni modifica los límites de riesgo.
+- `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`
+- `POST /api/risk/unlock-drawdown?acknowledge=true` permite solicitar la liberación explícita de un bloqueo por drawdown solo con cuenta sin posiciones, recuperación suficiente y guardado durable correcto; nunca reinicia el máximo histórico ni modifica los límites de riesgo.
 
 ## Pruebas
 ```bash
