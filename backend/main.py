@@ -677,17 +677,17 @@ async def auto_scan_loop():
 
 
 def supervise_open_positions_once():
-    """Manage paper stops/targets on fresh one-minute bars, independent of the slower signal scan."""
+    """Process every unprocessed completed 1m candle in order; trailing ATR is hourly."""
     global last_position_supervision_cycle
     with broker_lock:
         positions=list(broker.positions.values())
         initial_state=deepcopy(broker.export_state())
-    checked=stale=errors=closed_count=0
+    checked=stale=errors=closed_count=processed=0
     changed=False
-    for position in positions:
+    for snapshot in positions:
         try:
-            frame=market_data.candles(position.symbol,market_for_symbol(position.symbol),"1m",100)
-            if frame is None or len(frame)<30:
+            frame=market_data.candles(snapshot.symbol,market_for_symbol(snapshot.symbol),"1m",2000)
+            if frame is None or len(frame)<2:
                 errors+=1
                 continue
             as_of=completed_bar_as_of(frame)
@@ -696,75 +696,97 @@ def supervise_open_positions_once():
                 stale+=1
                 continue
             completed=frame.iloc[:-1] if len(frame)>1 else frame
-            bar=completed.iloc[-1]
-            open_price=float(bar.open)
-            high_price=float(bar.high)
-            low_price=float(bar.low)
-            price=float(bar.close)
-            if not math.isfinite(price) or price<=0:
-                errors+=1
+            opened_at=pd.Timestamp(snapshot.opened_at)
+            opened_at=opened_at.tz_localize("UTC") if opened_at.tzinfo is None else opened_at.tz_convert("UTC")
+            last_processed=(pd.Timestamp(snapshot.last_processed_bar)
+                if snapshot.last_processed_bar else opened_at)
+            last_processed=(last_processed.tz_localize("UTC") if last_processed.tzinfo is None
+                            else last_processed.tz_convert("UTC"))
+            pending=completed.loc[(completed.index > opened_at) & (completed.index > last_processed)]
+            if pending.empty:
                 continue
-            volatility=float(atr(completed).iloc[-1])
-            with broker_lock:
-                current=broker.positions.get(position.symbol)
-                if current is None:
-                    continue
-                # Resolve the stop/target that was active before this candle.
-                # This avoids missing intrabar touches and avoids applying a
-                # newly tightened trailing stop retroactively to the same bar.
-                bar_exit=resolve_bar_exit(current,open_price,high_price,low_price)
-                if bar_exit.get("status")=="invalid_data":
+
+            # Stops/targets are still evaluated on every minute bar. Only the
+            # trailing distance uses completed hourly ATR, never noisy 1m ATR.
+            hourly_atr=None
+            try:
+                hourly=market_data.candles(snapshot.symbol,market_for_symbol(snapshot.symbol),"1h",300)
+                hourly_as_of=completed_bar_as_of(hourly)
+                if not market_data_freshness(hourly_as_of,"1h")["stale"]:
+                    hourly_completed=hourly.iloc[:-1] if len(hourly)>1 else hourly
+                    candidate_atr=float(atr(hourly_completed).iloc[-1])
+                    if math.isfinite(candidate_atr) and candidate_atr>0:
+                        hourly_atr=candidate_atr
+            except Exception:
+                hourly_atr=None
+
+            for bar_time,bar in pending.iterrows():
+                open_price,high_price,low_price,price=map(
+                    float,(bar.open,bar.high,bar.low,bar.close)
+                )
+                if not all(math.isfinite(x) and x>0 for x in
+                           (open_price,high_price,low_price,price)):
                     errors+=1
                     continue
-                checked+=1
-                if bar_exit.get("status")=="exit":
-                    result=broker.close(position.symbol,bar_exit["price"],bar_exit["reason"])
-                    if result.get("closed"):
-                        closed_count+=1
-                        changed=True
-                    else:
+                with broker_lock:
+                    current=broker.positions.get(snapshot.symbol)
+                    if current is None:
+                        break
+                    bar_exit=resolve_bar_exit(current,open_price,high_price,low_price)
+                    if bar_exit.get("status")=="invalid_data":
                         errors+=1
-                else:
-                    previous_best=current.best_price
-                    favourable_price=high_price if current.side=="long" else low_price
-                    if math.isfinite(favourable_price) and favourable_price>0:
+                        continue
+                    checked+=1
+                    processed+=1
+                    result=None
+                    if bar_exit.get("status")=="exit":
+                        result=broker.close(snapshot.symbol,bar_exit["price"],bar_exit["reason"])
+                        if result.get("closed"):
+                            closed_count+=1
+                            changed=True
+                    else:
+                        previous_best=current.best_price
+                        favourable=high_price if current.side=="long" else low_price
                         if current.side=="long":
-                            current.best_price=max(float(current.best_price or current.entry),favourable_price)
+                            current.best_price=max(float(current.best_price or current.entry),favourable)
                         else:
-                            current.best_price=min(float(current.best_price or current.entry),favourable_price)
-                    management=assess_position(current,favourable_price,volatility)
-                    candidate=management.get("proposed_stop")
-                    if candidate is not None:
-                        tightened=broker.tighten_stop(position.symbol,candidate,price)
-                        changed=changed or bool(tightened.get("updated"))
-                    changed=changed or current.best_price!=previous_best
-                    result=broker.mark(position.symbol,price)
-                    if result and result.get("closed"):
-                        closed_count+=1
+                            current.best_price=min(float(current.best_price or current.entry),favourable)
+                        management=assess_position(current,price,hourly_atr)
+                        candidate=management.get("proposed_stop")
+                        if candidate is not None:
+                            tightened=broker.tighten_stop(snapshot.symbol,candidate,price)
+                            changed=changed or bool(tightened.get("updated"))
+                        changed=changed or current.best_price!=previous_best
+                        result=broker.mark(snapshot.symbol,price)
+                        if result and result.get("closed"):
+                            closed_count+=1
+                            changed=True
+                    current_after=broker.positions.get(snapshot.symbol)
+                    if current_after is not None:
+                        current_after.last_processed_bar=pd.Timestamp(bar_time).isoformat()
                         changed=True
-            if result and result.get("closed"):
-                store.log("trade",result)
-                try:
-                    notify(f"QUANTFORGE PAPER CLOSE: {position.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
-                except Exception as exc:
-                    store.log("telegram_error",{"symbol":position.symbol,"source":"position_supervision","error":str(exc)})
+                if result and result.get("closed"):
+                    store.log("trade",result)
+                    try:
+                        notify(f"QUANTFORGE PAPER CLOSE: {snapshot.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
+                    except Exception as exc:
+                        store.log("telegram_error",{"symbol":snapshot.symbol,"source":"position_supervision","error":str(exc)})
+                    break
         except Exception as exc:
             errors+=1
-            store.log("position_supervision_error",{"symbol":position.symbol,"error":str(exc)})
-    # Persist every broker-state mutation, including adverse mark updates that
-    # do not change best_price or tighten a trailing stop.
+            store.log("position_supervision_error",{"symbol":snapshot.symbol,"error":str(exc)})
     with broker_lock:
-        changed = changed or broker.export_state() != initial_state
+        changed=changed or broker.export_state()!=initial_state
     if changed:
         persist_broker_state()
     summary={"ts":datetime.now(timezone.utc).isoformat(),"positions_seen":len(positions),
-             "checked":checked,"stale_data":stale,"errors":errors,"closed":closed_count,
-             "interval_seconds":60,"mode":"paper-only"}
+             "checked":checked,"processed_bars":processed,"stale_data":stale,
+             "errors":errors,"closed":closed_count,"interval_seconds":60,
+             "exit_timeframe":"1m","trailing_atr_timeframe":"1h","mode":"paper-only"}
     last_position_supervision_cycle=summary
     if positions or errors or stale:
         store.log("position_supervision_cycle",summary)
     return summary
-
 
 async def position_supervision_loop():
     loop=asyncio.get_running_loop()
