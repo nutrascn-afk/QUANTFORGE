@@ -57,6 +57,8 @@ def run_backtest(
     spread_bps=2,
     slippage_bps=3,
     risk_fraction=.005,
+    max_daily_loss=.03,
+    max_drawdown=.10,
     fast_period=20,
     slow_period=50,
     rsi_long_min=45,
@@ -89,6 +91,8 @@ def run_backtest(
     spread_bps = _finite_parameter("spread_bps", spread_bps, 0, 1000)
     slippage_bps = _finite_parameter("slippage_bps", slippage_bps, 0, 1000)
     risk_fraction = _finite_parameter("risk_fraction", risk_fraction, 0, .1, inclusive_low=False)
+    max_daily_loss = _finite_parameter("max_daily_loss", max_daily_loss, 0, .5, inclusive_low=False)
+    max_drawdown = _finite_parameter("max_drawdown", max_drawdown, 0, .9, inclusive_low=False)
     if isinstance(evaluation_start, bool) or not isinstance(evaluation_start, int) or evaluation_start < 0:
         raise ValueError("evaluation_start must be a non-negative integer.")
     # Retain validation for old callers, although signal-specific exits now
@@ -121,10 +125,31 @@ def run_backtest(
     active_bars = 0
     cost = (spread_bps + slippage_bps) / 10000.0
     start_index = min(evaluation_start, len(data) - 1)
+    peak_equity = float(initial_balance)
+    day_start_equity = float(initial_balance)
+    risk_day = data.index[start_index].date()
+    hard_lock_reason = None
 
     for i in range(start_index, len(data)):
         row = data.iloc[i]
         open_price, high, low, close = map(float, (row.open, row.high, row.low, row.close))
+        # Replay the broker's daily-loss and latched maximum-drawdown locks
+        # using the previous completed bar's marked equity.
+        current_day = data.index[i].date()
+        previous_mark = float(data.close.iloc[i - 1]) if i > 0 else close
+        equity_before_bar = _mark_equity(cash, position, previous_mark, fee_rate, cost)
+        if current_day != risk_day:
+            risk_day = current_day
+            day_start_equity = equity_before_bar
+            if hard_lock_reason == "Daily loss limit reached.":
+                hard_lock_reason = None
+        peak_equity = max(peak_equity, equity_before_bar)
+        daily_loss = (day_start_equity - equity_before_bar) / max(day_start_equity, 1.0)
+        drawdown_now = (peak_equity - equity_before_bar) / max(peak_equity, 1.0)
+        if daily_loss >= max_daily_loss:
+            hard_lock_reason = "Daily loss limit reached."
+        elif drawdown_now >= max_drawdown:
+            hard_lock_reason = "Maximum drawdown reached."
         if not all(math.isfinite(x) and x > 0 for x in (open_price, high, low, close)):
             equity_curve.append(_mark_equity(cash, position, close if math.isfinite(close) and close > 0 else 1.0, fee_rate, cost))
             continue
@@ -194,8 +219,8 @@ def run_backtest(
         # The final row in this slice is deliberately treated as the forming
         # candle by the strategy functions; all signals therefore use bars
         # through i-1, just as the live scan does.
-        if i < 61:
-            equity_curve.append(cash)
+        if i < 61 or hard_lock_reason:
+            equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
             continue
         risk_analysis_failed = False
         try:
@@ -367,6 +392,7 @@ def run_backtest(
         "exposure_pct": round(active_bars / max(len(equity_curve), 1), 4),
         "total_fees": round(total_fees, 4),
         "open_position_at_end": position is not None,
+        "hard_risk_lock": hard_lock_reason,
         "equity_curve": [round(float(value), 2) for value in equity_curve],
         "trade_log": trades,
         "parameters": {
@@ -378,6 +404,8 @@ def run_backtest(
             "risk_throttle": "shared risk_throttle with historical clock and closed-trade streak",
             "regime_confidence": regime_confidence,
             "risk_fraction": risk_fraction,
+            "max_daily_loss": max_daily_loss,
+            "max_drawdown": max_drawdown,
             "legacy_ema_parameters_retained_for_api_compatibility": {
                 "fast_period": fast_period, "slow_period": slow_period,
                 "rsi_long_min": rsi_long_min, "rsi_long_max": rsi_long_max,
