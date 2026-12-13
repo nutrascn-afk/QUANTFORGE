@@ -1015,6 +1015,13 @@ def home():
  p=static_dir/"index.html"
  return p.read_text(encoding="utf-8") if p.exists() else "<h1>QUANTFORGE API</h1>"
 
+@app.get("/historical-research", response_class=HTMLResponse)
+def historical_research_dashboard():
+    page = static_dir / "historical-research.html"
+    if not page.exists():
+        raise HTTPException(404, "Historical research dashboard is not installed.")
+    return page.read_text(encoding="utf-8")
+
 @app.post("/api/telegram/webhook")
 async def telegram_webhook(request: Request):
     supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
