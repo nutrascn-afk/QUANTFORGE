@@ -1741,23 +1741,12 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
     except Exception as quote_error:
      entry_guard={"allowed":False,"reason":str(quote_error)}
    item["entry_guard"]=entry_guard
+   closed=None
+   # Open-position marks, stops and targets are exclusively managed by the
+   # minute supervisor. The slower signal timeframe must never close a trade.
    with broker_lock:
-    current_position=broker.positions.get(symbol)
-    if current_position and analysis.get("specialists",{}).get("position_supervisor",{}).get("automatic_close"):
-     closed=broker.close(symbol,float(frame.close.iloc[-2]),"supervisor_exit")
-     supervisor_closed=bool(closed and closed.get("closed"))
-    elif current_position and len(frame)>60:
-     completed=frame.iloc[:-1]
-     current=float(completed.close.iloc[-1]);vol=float(atr(completed).iloc[-1])
-     if vol>0 and ((current_position.side=="long" and current-current_position.entry>=2*vol) or
-                   (current_position.side=="short" and current_position.entry-current>=2*vol)):
-      candidate=current-2*vol if current_position.side=="long" else current+2*vol
-      broker.tighten_stop(symbol,candidate,current)
-     closed=broker.mark(symbol,float(frame.close.iloc[-2]))
     if selected:
-     if supervisor_closed:
-      item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
-     elif not gate.get("allowed",True):
+     if not gate.get("allowed",True):
       item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
      elif not entry_guard.get("allowed"):
       item["paper_execution"]={"opened":False,"reason":entry_guard.get("reason","Execution quote validation failed.")}
@@ -1769,7 +1758,7 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
           signal_key=signal_key)
      else:
       item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
-   item["closed_position"]=closed
+   item["closed_position"]=None
    if selected:
     store.log("signal",item)
     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
