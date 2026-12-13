@@ -57,6 +57,7 @@ def run_backtest(
     spread_bps=2,
     slippage_bps=3,
     risk_fraction=.005,
+    max_exposure=.25,
     max_daily_loss=.03,
     max_drawdown=.10,
     fast_period=20,
@@ -91,6 +92,7 @@ def run_backtest(
     spread_bps = _finite_parameter("spread_bps", spread_bps, 0, 1000)
     slippage_bps = _finite_parameter("slippage_bps", slippage_bps, 0, 1000)
     risk_fraction = _finite_parameter("risk_fraction", risk_fraction, 0, .1, inclusive_low=False)
+    max_exposure = _finite_parameter("max_exposure", max_exposure, 0, 1, inclusive_low=False)
     max_daily_loss = _finite_parameter("max_daily_loss", max_daily_loss, 0, .5, inclusive_low=False)
     max_drawdown = _finite_parameter("max_drawdown", max_drawdown, 0, .9, inclusive_low=False)
     if isinstance(evaluation_start, bool) or not isinstance(evaluation_start, int) or evaluation_start < 0:
@@ -587,7 +589,7 @@ def run_intrabar_backtest(
                         if valid_geometry:
                             decision = calculate_position_size(
                                 cash, entry, stop, risk_fraction * risk_multiplier,
-                                max_exposure=.25, current_exposure=0,
+                                max_exposure=max_exposure, current_exposure=0,
                             )
                             quantity = float(decision.quantity)
                             margin = quantity * entry
