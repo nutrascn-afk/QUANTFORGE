@@ -90,18 +90,40 @@ def training_score(metrics):
 
 
 def run(args):
-    os.environ["CRYPTO_EXCHANGE"] = args.exchange
-    market_data = MarketData()
     end = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=1)
     start = end - pd.Timedelta(days=args.days)
-    minute = fetch_history(market_data, args.symbol, "1m", start, end)
-    minute = minute.loc[~minute.index.duplicated(keep="last")].sort_index()
-    expected_minutes = pd.date_range(minute.index[0], minute.index[-1], freq="min")
-    missing = expected_minutes.difference(minute.index)
-    if len(missing):
-        raise RuntimeError(
-            f"Minute tape is incomplete: {len(missing)} missing bars; refusing to research on gaps."
-        )
+    exchange_errors = []
+    market_data = None
+    minute = None
+    selected_exchange = None
+    for exchange_id in [item.strip().lower() for item in args.exchange.split(",") if item.strip()]:
+        os.environ["CRYPTO_EXCHANGE"] = exchange_id
+        candidate_market_data = MarketData()
+        try:
+            candidate_minute = fetch_history(candidate_market_data, args.symbol, "1m", start, end)
+            candidate_minute = candidate_minute.loc[
+                ~candidate_minute.index.duplicated(keep="last")
+            ].sort_index()
+            if (candidate_minute.index[0] > start + pd.Timedelta(minutes=5)
+                    or candidate_minute.index[-1] < end - pd.Timedelta(minutes=5)):
+                raise RuntimeError(
+                    f"Provider returned only {len(candidate_minute)} 1m bars and did not cover the requested {args.days}-day window."
+                )
+            expected_minutes = pd.date_range(candidate_minute.index[0],
+                                               candidate_minute.index[-1], freq="min")
+            missing = expected_minutes.difference(candidate_minute.index)
+            if len(missing):
+                raise RuntimeError(
+                    f"Minute tape has {len(missing)} missing bars; refusing to research on gaps."
+                )
+            market_data, minute, selected_exchange = (
+                candidate_market_data, candidate_minute, exchange_id
+            )
+            break
+        except Exception as exc:
+            exchange_errors.append(f"{exchange_id}: {type(exc).__name__}: {exc}")
+    if market_data is None or minute is None:
+        raise RuntimeError("No exchange supplied complete historical 1m coverage. " + " | ".join(exchange_errors))
 
     reports = []
     for timeframe, duration in TIMEFRAMES.items():
@@ -211,7 +233,7 @@ def run(args):
     report = {
         "created_at": datetime.now(timezone.utc).isoformat(),
         "mode": "read-only research; paper-only; no orders or account access",
-        "symbol": args.symbol, "market": "crypto", "exchange": args.exchange,
+        "symbol": args.symbol, "market": "crypto", "exchange": selected_exchange,
         "data_provider": minute.attrs.get("provider", "CCXT"),
         "requested_days": args.days,
         "minute_bars": len(minute),
@@ -254,7 +276,7 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--exchange", default="binance")
+    parser.add_argument("--exchange", default="binanceus,coinbaseexchange")
     parser.add_argument("--symbol", default="BTC/USDT")
     parser.add_argument("--days", type=int, default=180)
     parser.add_argument("--output", default="artifacts/strategy-research.json")
