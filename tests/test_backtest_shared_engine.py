@@ -71,3 +71,27 @@ def test_backtest_long_only_filter_rejects_short_engine_candidates(monkeypatch):
     result = backtest.run_backtest(flat_ohlcv(), long_only=True)
     assert result["trades"] == 0
     assert result["open_position_at_end"] is False
+
+
+def test_backtest_applies_live_loss_streak_throttle_with_simulated_market_time(monkeypatch):
+    import backend.backtest as backtest
+
+    frame = flat_ohlcv()
+    frame["high"] = 101.5
+    frame["low"] = 98.5
+    signal = Signal("TEST", "long", 100.0, 99.0, 102.0, 0.7,
+                    "TREND_EMA_RSI", "repeatable stop-out")
+    monkeypatch.setattr(
+        backtest, "generate_ranked_candidates",
+        lambda data, symbol, **kwargs: ([signal], [signal], {"status": "complete"}),
+    )
+    result = backtest.run_backtest(
+        frame, fee_rate=0, spread_bps=0, slippage_bps=0,
+        volatility_regime="stable",
+    )
+
+    # Four earlier losses halve risk on entries four and five; after the fifth
+    # loss, the 24-hour simulated-time cooldown blocks any further entry.
+    assert result["trades"] == 5
+    assert [trade["risk_multiplier"] for trade in result["trade_log"]] == [1.0, 1.0, 1.0, 0.5, 0.5]
+    assert all(trade["pnl"] < 0 for trade in result["trade_log"])
