@@ -69,6 +69,7 @@ latest_research_frames={}
 # plus a small buffer for manual scans. Prevent unbounded growth from arbitrary symbols.
 MAX_RESEARCH_CACHE_SYMBOLS = 64
 agent_last_runs={}
+APP_STARTED_AT=datetime.now(timezone.utc)
 last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
 last_position_supervision_cycle=None
@@ -98,18 +99,25 @@ def runtime_memory_status():
 
 def scan_runtime_status(now=None):
     """Expose scan freshness independently of HTTP process liveness."""
+    current = now or datetime.now(timezone.utc)
+    stale_after = max(settings.scan_interval_seconds * 2,
+                      settings.scan_interval_seconds + 300)
     cycle = last_auto_scan_cycle
     if not cycle or not cycle.get("ts"):
-        return {"health": "waiting", "age_seconds": None}
+        # A service that never completes its first scan must not remain
+        # "waiting" forever while the HTTP health endpoint keeps returning 200.
+        uptime = max(0.0, (current - APP_STARTED_AT).total_seconds())
+        return {"health": "stale" if uptime > stale_after else "waiting",
+                "age_seconds": None, "uptime_seconds": round(uptime, 1),
+                "stale_after_seconds": stale_after}
     try:
         timestamp = datetime.fromisoformat(str(cycle["ts"]).replace("Z", "+00:00"))
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=timezone.utc)
-        age = max(0.0, ((now or datetime.now(timezone.utc)) - timestamp).total_seconds())
+        age = max(0.0, (current - timestamp).total_seconds())
     except (TypeError, ValueError, OverflowError):
-        return {"health": "unknown", "age_seconds": None}
-    stale_after = max(settings.scan_interval_seconds * 2,
-                      settings.scan_interval_seconds + 300)
+        return {"health": "unknown", "age_seconds": None,
+                "stale_after_seconds": stale_after}
     return {"health": "stale" if age > stale_after else "healthy",
             "age_seconds": round(age, 1), "stale_after_seconds": stale_after}
 

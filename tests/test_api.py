@@ -122,3 +122,20 @@ def test_legacy_close_route_ignores_client_supplied_price(monkeypatch):
     assert response.status_code == 200
     assert response.json()["exit"] == 105.0
     assert response.json()["price_source"] == "fresh_1m_close"
+
+
+def test_scan_watchdog_flags_missing_first_cycle_after_grace():
+    from datetime import timedelta
+    import backend.main as main
+
+    previous = main.last_auto_scan_cycle
+    try:
+        main.last_auto_scan_cycle = None
+        status = main.scan_runtime_status(
+            now=main.APP_STARTED_AT + timedelta(hours=1)
+        )
+        assert status["health"] == "stale"
+        assert status["age_seconds"] is None
+        assert status["uptime_seconds"] > status["stale_after_seconds"]
+    finally:
+        main.last_auto_scan_cycle = previous
