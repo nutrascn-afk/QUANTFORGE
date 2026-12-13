@@ -1,7 +1,8 @@
 name: QUANTFORGE historical strategy research
 
 on:
-  pull_request:
+  push:
+    branches: [quant/research-engine-consolidation]
     paths:
       - "backend/backtest.py"
       - "backend/market.py"
