@@ -1,0 +1,50 @@
+name: QUANTFORGE historical strategy research
+
+on:
+  push:
+    branches: [quant/research-engine-consolidation]
+    paths:
+      - "backend/backtest.py"
+      - "backend/market.py"
+      - "scripts/run_strategy_research.py"
+      - ".github/workflows/strategy-research.yml"
+  pull_request:
+    paths:
+      - "backend/backtest.py"
+      - "backend/market.py"
+      - "scripts/run_strategy_research.py"
+      - ".github/workflows/strategy-research.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CRYPTO_EXCHANGE: binance
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install research dependencies
+        run: pip install -r requirements.txt
+      - name: Fetch public market history and run train/holdout research
+        run: |
+          python scripts/run_strategy_research.py \
+            --exchange binance \
+            --symbol BTC/USDT \
+            --days 180 \
+            --output artifacts/strategy-research.json
+      - name: Upload complete research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: quantforge-strategy-research
+          path: artifacts/strategy-research.json
+          if-no-files-found: error
+          retention-days: 30
