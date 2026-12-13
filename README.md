@@ -55,7 +55,7 @@ Abre `http://127.0.0.1:8000`; documentación API en `/docs`.
 
 QUANTFORGE envía a Gemini un resumen compacto de operaciones cerradas de Paper Trading una vez al día (23:55 UTC). El panel permite solicitar el informe manualmente. Además, con al menos 10 operaciones cerradas, Gemini puede proponer hasta tres configuraciones acotadas para la estrategia EMA/RSI/ATR. QUANTFORGE las valida contra una lista blanca de parámetros y ejecuta backtests cronológicos fuera de muestra (70/30), incluyendo comisión, spread y deslizamiento. La evaluación compara cada candidato con la configuración base en los símbolos configurados.
 
-Los candidatos solo se marcan como **elegibles para revisión humana** si superan umbrales conservadores (mínimo 30 operaciones fuera de muestra por símbolo, rentabilidad superior, expectativa positiva y drawdown no peor por más de un punto porcentual). Con menos datos se marcan como insuficientes. Esto no demuestra rentabilidad futura y el backtest sigue siendo simplificado. Esta primera versión optimiza únicamente la estrategia EMA/RSI/ATR parametrizada, no todo el conjunto de tres estrategias en producción. Ningún candidato se activa, modifica el motor, cambia parámetros de riesgo ni despliega código automáticamente; la incorporación queda pendiente de revisión y aprobación humana.
+Los candidatos solo se marcan como **elegibles para revisión humana** si superan umbrales conservadores (mínimo 30 operaciones fuera de muestra por símbolo, rentabilidad superior, expectativa positiva y drawdown no peor por más de un punto porcentual). Con menos datos se marcan como insuficientes. El motor de backtest en la rama de consolidación comparte el conjunto de señales, ranking, repricing, sizing, throttle de riesgo y gestión de salidas con Paper Trading. La validación completa con replay de velas de 1m para temporalidades superiores y un estudio histórico train/test todavía están pendientes; no se afirma mejora de rentabilidad. Ningún candidato se activa, modifica parámetros de riesgo ni despliega código automáticamente.
 
 Para activarlo:
 1. Crea una clave de Gemini API en [Google AI Studio](https://aistudio.google.com/apikey).
@@ -82,7 +82,7 @@ Ajusta `BOT_AUTORUN`, `SCAN_INTERVAL_SECONDS`, `SCAN_SYMBOLS`, `SCAN_MARKET` y `
 
 ## API principal
 - `GET /api/health`, `/api/state`, `/api/autorun`, `/api/agents`, `/api/research`, `/api/persistence`, `/api/ai/keys`, `/api/ai/committee`, `/api/events`, `/api/news`, `/api/memory`, `/api/market`
-- `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`
+- `POST /api/scan`, `/api/backtest`, `/api/research/robustness`, `/api/pause`, `/api/resume`\n- `POST /api/risk/unlock-drawdown?acknowledge=true` permite solicitar la liberación explícita de un bloqueo por drawdown solo con cuenta sin posiciones, recuperación suficiente y guardado durable correcto; nunca reinicia el máximo histórico ni modifica los límites de riesgo.
 
 ## Pruebas
 ```bash
@@ -120,7 +120,7 @@ QUANTFORGE includes three core stages, seventeen deterministic specialists and t
 - **Trade Review:** closed paper-trade expectancy, win rate, profit factor and loss streaks.
 - **Black Swan Risk:** heuristic combination of price anomalies and risk headlines; not a rare-event prediction.
 - **Predictive Model:** regularized logistic classifier with chronological Platt calibration, reliability metrics, a momentum benchmark and feature-drift diagnostics. It is advisory only and does not change order decisions.
-- **Risk Throttle:** an internal control inside Risk Review halves or reduces configured risk during volatility expansion and blocks entries on severe anomaly/event flags. It never increases the configured base risk.
+- **Risk Throttle:** an internal control inside Risk Review reduces configured risk during volatility expansion, halves it after three consecutive losses and blocks new entries for 24 hours after five consecutive losses. After the cool-off, risk remains capped at 25% of the configured base until a profitable close resets the streak. It never increases configured base risk.
 
 A regime-aware Strategy Router prioritizes trend/breakout strategies in directional regimes and mean-reversion in sideways regimes. The research API exposes empirical conditional return frequencies, walk-forward folds, bootstrap Monte Carlo sensitivity, risk-of-ruin estimates and deterministic portfolio stress scenarios. These are historical statistics, not calibrated predictions. GET /api/research summarizes current cached research; POST /api/research/robustness runs a historical robustness report. Strategy experiments now evaluate up to five instruments in each of the six markets when data is available. The Quant Research Lab in the dashboard displays indicative allocations and Monte Carlo results.
 The dashboard's Agents panel is backed by `GET /api/agents`. Every scan returns specialist findings; agent telemetry reports last execution, input context, bounded output, errors and health, and restores recent agent diagnostics from persisted scan events after restart instead of treating every module as successfully executed. Gemini review is available through `POST /api/ai/decision-support`. An optional three-perspective Gemini committee is available through `POST /api/ai/committee`; all three perspectives use the same configured model, are on-demand, and require human review. News/sentiment are informational only; do not treat keyword scores as a trading edge. All execution remains paper-only.
@@ -170,7 +170,7 @@ All automatic execution remains paper-only and uses QUANTFORGE's internal simula
 
 This combined release candidate is maintained as a single paper-only deployment unit.
 
-- The scan pipeline applies a deterministic per-market inverse-volatility risk budget and reduces the multiplier further when the candidate is highly correlated with an already-held position. The multiplier is capped at 1.0, so it cannot increase configured base risk; hard PaperBroker exposure, daily-loss and drawdown limits remain authoritative.
+- The scan pipeline applies a deterministic correlation-based portfolio budget and leaves volatility scaling to the single Risk Throttle stage, avoiding a duplicate volatility haircut. The multiplier is capped at 1.0, so it cannot increase configured base risk; hard PaperBroker exposure, daily-loss and drawdown limits remain authoritative.
 - A separate 60-second paper position-supervision loop checks open positions against fresh one-minute candles, applies stop/target exits and tightens (never loosens) trailing stops. It skips stale quotes and persists closed trades/state. This loop runs only while the Render process is awake; it cannot overcome Free-plan suspension.
 - If the candidate lacks at least 60 completed return observations, its new-entry risk budget is zero. This is a conservative entry gate, not a liquidation signal.
 - Render Free cannot guarantee 24/7 execution while the hosting provider may sleep/restart; persistent cloud state helps recovery but does not keep a process running.
