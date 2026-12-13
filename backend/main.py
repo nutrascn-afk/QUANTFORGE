@@ -688,7 +688,14 @@ def supervise_open_positions_once():
     changed=False
     for snapshot in positions:
         try:
-            frame=market_data.candles(snapshot.symbol,market_for_symbol(snapshot.symbol),"1m",2000)
+            since = snapshot.last_processed_bar or snapshot.opened_at
+            if hasattr(market_data, "candles_since"):
+                frame = market_data.candles_since(
+                    snapshot.symbol, market_for_symbol(snapshot.symbol), "1m",
+                    since=since, max_bars=20000,
+                )
+            else:
+                frame = market_data.candles(snapshot.symbol, market_for_symbol(snapshot.symbol), "1m", 2000)
             if frame is None or len(frame)<2:
                 errors+=1
                 continue
