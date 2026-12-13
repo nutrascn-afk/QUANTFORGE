@@ -1,0 +1,67 @@
+import pandas as pd
+
+from backend.main import BacktestRequest
+
+
+def test_crypto_higher_timeframe_api_backtest_uses_intrabar_engine(monkeypatch):
+    import backend.main as main
+
+    index = pd.date_range("2026-01-01", periods=70, freq="4h", tz="UTC")
+    close = [100.0] * len(index)
+    signal_frame = pd.DataFrame({
+        "open": close, "high": [101.0] * len(index),
+        "low": [99.0] * len(index), "close": close,
+        "volume": [1000.0] * len(index),
+    }, index=index)
+    minute_frame = pd.DataFrame()
+    minute_frame.attrs["provider"] = "CCXT/test"
+    calls = []
+
+    monkeypatch.setattr(main.market_data, "candles_since",
+        lambda symbol, market, timeframe, **kwargs: calls.append(
+            ("signal", timeframe, kwargs["max_bars"])
+        ) or signal_frame)
+    monkeypatch.setattr(main, "_fetch_backtest_minute_history",
+        lambda symbol, market, start, end: calls.append(
+            ("minute", start, end)
+        ) or minute_frame)
+    monkeypatch.setattr(main, "run_intrabar_backtest",
+        lambda signal, minute, timeframe, **kwargs: {
+            "signal_timeframe": timeframe, "exit_timeframe": "1m",
+            "trades": 0, "warning": "replay test",
+        })
+    monkeypatch.setattr(main.store, "log", lambda *args, **kwargs: None)
+
+    result = main.backtest(BacktestRequest(
+        symbol="BTC/USD", market="crypto", timeframe="4h", limit=500
+    ))
+
+    assert result["intrabar_replay"] is True
+    assert result["execution_timeframe"] == "1m"
+    assert result["trailing_atr_timeframe"] == "1h"
+    assert result["data_provider"] == "CCXT/test"
+    assert calls[0][0:2] == ("signal", "4h")
+    assert calls[1][0] == "minute"
+
+
+def test_non_crypto_api_backtest_discloses_no_intrabar_replay(monkeypatch):
+    import backend.main as main
+
+    frame = pd.DataFrame({
+        "open": [100.0] * 70, "high": [101.0] * 70,
+        "low": [99.0] * 70, "close": [100.0] * 70,
+        "volume": [1000.0] * 70,
+    }, index=pd.date_range("2026-01-01", periods=70, freq="1h", tz="UTC"))
+    monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main, "run_backtest", lambda *args, **kwargs: {
+        "trades": 0, "warning": "signal-timeframe replay"
+    })
+    monkeypatch.setattr(main.store, "log", lambda *args, **kwargs: None)
+
+    result = main.backtest(BacktestRequest(
+        symbol="AAPL", market="stock", timeframe="1h", limit=500
+    ))
+
+    assert result["intrabar_replay"] is False
+    assert result["execution_timeframe"] == "1h"
+    assert "does not claim 1m intrabar replay" in result["warning"]
