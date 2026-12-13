@@ -82,3 +82,43 @@ def test_crypto_intrabar_replay_rejects_missing_signal_timeframe_candle():
             signal_frame, minute_frame, "4h", market="crypto"
         )
 
+def test_intrabar_replay_accepts_partial_current_signal_interval(monkeypatch):
+    import backend.backtest as backtest
+
+    signal_index = pd.date_range("2026-01-01", periods=63, freq="1h", tz="UTC")
+    close = np.full(len(signal_index), 100.0)
+    signal_frame = pd.DataFrame({
+        "open": close, "high": close + 1, "low": close - 1,
+        "close": close, "volume": np.full(len(signal_index), 1000.0),
+    }, index=signal_index)
+    # Cover all earlier intervals and only the first 30 minutes of the final one.
+    minute_index = pd.date_range(signal_index[0], periods=62 * 60 + 30,
+        freq="min", tz="UTC")
+    minute_close = np.full(len(minute_index), 100.0)
+    minute_frame = pd.DataFrame({
+        "open": minute_close, "high": minute_close + 1,
+        "low": minute_close - 1, "close": minute_close,
+        "volume": np.full(len(minute_index), 10.0),
+    }, index=minute_index)
+
+    monkeypatch.setattr(backtest, "generate_ranked_candidates",
+        lambda *args, **kwargs: ([], [], {"status": "no_valid_candidates"}))
+    monkeypatch.setattr(backtest, "volatility_forecast",
+        lambda frame: {"volatility_regime": "stable"})
+    monkeypatch.setattr(backtest, "market_regime",
+        lambda frame: {"regime": "unknown", "confidence": 0.0})
+    monkeypatch.setattr(backtest, "anomaly_detection",
+        lambda frame: {"anomaly": False})
+    monkeypatch.setattr(backtest, "black_swan_risk",
+        lambda *args, **kwargs: {"level": "low"})
+    monkeypatch.setattr(backtest, "risk_throttle",
+        lambda *args, **kwargs: {"risk_multiplier": 1.0})
+
+    result = backtest.run_intrabar_backtest(
+        signal_frame, minute_frame, "1h", market="stock",
+        fee_rate=0, spread_bps=0, slippage_bps=0,
+    )
+
+    assert result["trades"] == 0
+    assert result["data_end"] == str(minute_index[-1])
+
