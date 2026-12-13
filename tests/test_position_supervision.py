@@ -89,3 +89,23 @@ def test_adverse_mark_change_is_persisted_without_new_best_price(monkeypatch):
     assert broker.positions["BTC/USD"].best_price == 110.0
     assert broker.marks["BTC/USD"] < 107.0
     assert len(persisted) == 1
+
+
+def test_supervisor_processes_all_pending_minute_bars_in_order(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone
+
+    broker = configured_broker()
+    frame = market_frame(datetime.now(timezone.utc), price=101.0)
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main, "store", type("Store", (), {"log": lambda *args: None})())
+    monkeypatch.setattr(main, "persist_broker_state", lambda: True)
+    monkeypatch.setattr(main, "notify", lambda *args: {"sent": False})
+
+    result = main.supervise_open_positions_once()
+
+    assert result["processed_bars"] >= 2
+    assert result["exit_timeframe"] == "1m"
+    assert result["trailing_atr_timeframe"] == "1h"
+    assert broker.positions["BTC/USD"].last_processed_bar == frame.iloc[:-1].index[-1].isoformat()
