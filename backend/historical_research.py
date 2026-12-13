@@ -183,6 +183,7 @@ def _run_job(job_id, initial_balance):
                      "allocation": "Equal initial capital per configured symbol; failed symbols remain in cash."},
         "portfolio": {
             "initial_balance": round(float(initial_balance), 2),
+            "interpretation": "Synthetic equal-allocation research index only; not an executable multi-asset account or a broker-reproducible portfolio.",
             "final_equity": _metric(monthly.iloc[-1], 2),
             "return_pct": _metric((monthly.iloc[-1] / initial_balance - 1) * 100, 2),
             "buy_hold_return_pct": _metric((benchmark_monthly.iloc[-1] / initial_balance - 1) * 100, 2),
@@ -218,6 +219,7 @@ def _run_job(job_id, initial_balance):
                 "Yahoo Finance coverage and symbol histories vary; unavailable assets are reported, not imputed.",
                 "Daily OHLC cannot determine intraday event ordering; backtest uses conservative stop-first handling.",
                 "No historical point-in-time universe, delisted securities, borrow availability, or market impact data.",
+                "FX quote-currency conversion and futures/index contract multipliers are not modeled; the combined curve is synthetic and must not be interpreted as executable account P&L.",
                 "No optimization on this test period; results are descriptive and not an investable performance claim."
             ],
         },
