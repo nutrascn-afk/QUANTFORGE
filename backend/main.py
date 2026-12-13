@@ -1854,6 +1854,57 @@ def unlock_drawdown(acknowledge: bool = Query(default=False)):
     store.log("risk_lock_release", result)
     return result
 
+@app.post("/api/paper/archive-reset")
+def archive_reset_paper_account(acknowledge: bool = Query(default=False)):
+    """Archive and verify the current account in Supabase before resetting Paper Trading."""
+    global broker
+    if not acknowledge:
+        raise HTTPException(400, "Set acknowledge=true to confirm archive and Paper account reset.")
+    if not cloud_store.enabled:
+        raise HTTPException(503, "Supabase is required; current Paper account was not changed.")
+    if not scan_lock.acquire(blocking=False):
+        raise HTTPException(409, "A market scan is active; retry the archive/reset after it finishes.")
+    try:
+        with broker_lock:
+            previous_broker = broker
+            previous_state = deepcopy(previous_broker.export_state())
+            try:
+                archive = cloud_store.archive_paper_account(previous_state)
+            except Exception as exc:
+                raise HTTPException(503, f"Archive verification failed; Paper account was not reset: {exc}")
+            fresh_broker = PaperBroker(settings.initial_balance, settings.fee_rate,
+                settings.spread_bps, settings.slippage_bps, settings.risk_per_trade,
+                settings.max_exposure, settings.max_daily_loss, settings.max_drawdown)
+            broker = fresh_broker
+            try:
+                if not persist_broker_state():
+                    raise RuntimeError("New Paper account state could not be saved to Supabase.")
+                persisted = cloud_store.load_state()
+                if persisted != fresh_broker.export_state():
+                    raise RuntimeError("New Paper account state failed read-after-write verification.")
+            except Exception as exc:
+                broker = previous_broker
+                try:
+                    previous_broker.restore_state(previous_state)
+                    if not persist_broker_state():
+                        previous_broker.paused = True
+                        previous_broker.lock_reason = "Archive/reset rollback persistence failed; entries blocked."
+                except Exception:
+                    previous_broker.paused = True
+                    previous_broker.lock_reason = "Archive/reset rollback failed; entries blocked."
+                raise HTTPException(503, f"Reset was rolled back; previous account retained. {exc}")
+            store.log("paper_account_reset", {
+                "archive_id": archive["archive_id"], "archive_verified": True,
+                "previous_closed_trades": len(previous_state.get("trades", [])),
+                "previous_open_positions": len(previous_state.get("positions", [])),
+                "new_initial_balance": settings.initial_balance, "mode": "paper-only",
+            })
+            return {"reset": True, "mode": "paper-only", "archive": archive,
+                    "new_account": {"initial_balance": fresh_broker.initial_balance,
+                                    "equity": fresh_broker.state()["equity"],
+                                    "open_positions": 0, "closed_trades": 0}}
+    finally:
+        scan_lock.release()
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str):
  """Compatibility alias: never accept a client-supplied execution price."""
