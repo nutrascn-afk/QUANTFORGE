@@ -17,8 +17,8 @@ El panel y la API se sirven desde **el mismo servicio web**. No dependemos de Gi
    - Si `AI_DAILY_REVIEW_ENABLED=true`, añade también `GEMINI_API_KEY`; si no vas a usar Gemini, establece `AI_DAILY_REVIEW_ENABLED=false`.
 3. Confirma el repositorio y crea el servicio. El backend valida estas variables al arrancar: si falta persistencia Supabase o una clave exigida por una integración habilitada, el proceso falla de forma explícita en lugar de operar con una cuenta efímera.
 4. En Render, abre el servicio `quantforge-api` y copia el valor de `API_ACCESS_TOKEN` en **Environment**.
-4. Abre la URL HTTPS del servicio en Safari del iPhone. Introduce el token en **Secure access** y pulsa **Unlock**.
-5. En Safari: Compartir → Añadir a favoritos (o Añadir a pantalla de inicio).
+5. Abre la URL HTTPS del servicio en Safari del iPhone. Introduce el token en **Secure access** y pulsa **Unlock**.
+6. En Safari: Compartir → Añadir a favoritos (o Añadir a pantalla de inicio).
 
 No hay que clonar el proyecto en el móvil ni mantener un PC encendido. El token se guarda únicamente en el almacenamiento local de ese Safari; no está incluido en el código público.
 
