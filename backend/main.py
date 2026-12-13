@@ -1695,7 +1695,9 @@ def _run_api_backtest(req):
   if len(signal_frame) < 63:
    raise ValueError("At least 63 completed signal candles are required for one-minute replay.")
   first_eval = pd.Timestamp(signal_frame.index[61])
-  minute_start = max(first_eval - pd.Timedelta(hours=24),
+  # ATR validation requires 60 completed hourly bars before the first
+  # execution interval, including for short requested signal-history windows.
+  minute_start = max(first_eval - pd.Timedelta(hours=60),
                      pd.Timestamp(signal_frame.index[0]))
   minute_end = pd.Timestamp(signal_frame.index[-1]) + duration - pd.Timedelta(minutes=1)
   minute_frame = _fetch_backtest_minute_history(
