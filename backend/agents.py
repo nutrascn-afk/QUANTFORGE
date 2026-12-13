@@ -1,6 +1,6 @@
 """Twenty-role QUANTFORGE decision pipeline. Data-limited agents report unavailable instead of inventing inputs."""
 from .gemini_client import generate_content
-from .strategies import generate_all_signals
+from .strategies import generate_all_signals, route_signals
 from .engine import rank_candidates
 from .specialists import (market_regime, anomaly_detection, correlation_analysis,
     news_analysis, sentiment_analysis, position_supervisor)
@@ -60,9 +60,13 @@ class AgentPipeline:
         scenarios=safe_call("historical_scenarios",lambda:historical_scenario_analysis(frame),
             {"status":"error","scenarios":[]})
         signals=safe_call("strategy_ensemble",lambda:generate_all_signals(frame,symbol),[])
+        eligible=safe_call("strategy_ensemble",
+            lambda:route_signals(signals,regime.get("regime","unknown"),
+                                 volatility.get("volatility_regime","stable"),
+                                 regime.get("confidence",0.0)),[])
         routed,router_report=safe_call("strategy_ensemble",
             lambda:rank_candidates(
-                signals,regime.get("regime","unknown"),
+                eligible,regime.get("regime","unknown"),
                 volatility.get("volatility_regime","stable"),
                 regime.get("confidence",0.0)),
             ([],{"status":"error","ranked_candidates":[],"detail":"Strategy ranking unavailable."}))
