@@ -421,3 +421,268 @@ def run_backtest(
         "execution_model": "Shared strategy ensemble; prior-completed-bar signals; next-bar open repricing with 0.5 ATR drift guard; shared position sizing; completed OHLC stop-first exits; shared break-even/trailing-stop management using prior completed ATR.",
         "note": "Historical OHLCV estimate using shared Paper Trading signal, sizing and protection primitives. OHLC intrabar order is unknown; stop-first handling is conservative. Not a forecast or execution guarantee.",
     }
+
+
+def run_intrabar_backtest(
+    signal_frame,
+    minute_frame,
+    signal_timeframe,
+    initial_balance=10000,
+    fee_rate=.001,
+    spread_bps=2,
+    slippage_bps=3,
+    risk_fraction=.005,
+    max_daily_loss=.03,
+    max_drawdown=.10,
+    *,
+    long_only=False,
+    allowed_strategies=None,
+    symbol="BTC/USDT",
+    market="crypto",
+):
+    """Replay higher-timeframe signals with the live 1m exit supervisor.
+
+    The higher-timeframe engine only decides at completed signal-bar boundaries.
+    Every open position is then supervised against each completed 1m OHLC bar;
+    trailing management uses only hourly ATR values that were knowable at that
+    minute. The minute frame must cover the entire evaluated signal interval.
+    """
+    from .indicators import validate_ohlcv
+
+    durations = {"1h": pd.Timedelta(hours=1),
+                 "4h": pd.Timedelta(hours=4),
+                 "1d": pd.Timedelta(days=1)}
+    if signal_timeframe not in durations:
+        raise ValueError("signal_timeframe must be 1h, 4h, or 1d.")
+    data = validate_ohlcv(signal_frame)
+    minutes = validate_ohlcv(minute_frame)
+    if not isinstance(minutes.index, pd.DatetimeIndex) or minutes.index.tz is None:
+        raise ValueError("Minute execution history must use a timezone-aware DatetimeIndex.")
+    if not minutes.index.is_monotonic_increasing or minutes.index.has_duplicates:
+        raise ValueError("Minute execution history must be strictly chronological and unique.")
+    if len(data) < 63:
+        raise ValueError("At least 63 signal-timeframe candles are required.")
+    first_eval = data.index[61]
+    required_start = pd.Timestamp(first_eval)
+    required_end = pd.Timestamp(data.index[-1]) + durations[signal_timeframe]
+    if minutes.index[0] > required_start or minutes.index[-1] < required_end - pd.Timedelta(minutes=1):
+        raise ValueError("One-minute history does not cover the full evaluated signal period.")
+    if market == "crypto":
+        expected = pd.date_range(minutes.index[0], minutes.index[-1], freq="min")
+        if len(expected.difference(minutes.index)):
+            raise ValueError("One-minute crypto history contains gaps; replay is incomplete.")
+
+    initial_balance = _finite_parameter("initial_balance", initial_balance, 0, 1e15, inclusive_low=False)
+    fee_rate = _finite_parameter("fee_rate", fee_rate, 0, .05)
+    spread_bps = _finite_parameter("spread_bps", spread_bps, 0, 1000)
+    slippage_bps = _finite_parameter("slippage_bps", slippage_bps, 0, 1000)
+    risk_fraction = _finite_parameter("risk_fraction", risk_fraction, 0, .1, inclusive_low=False)
+    max_daily_loss = _finite_parameter("max_daily_loss", max_daily_loss, 0, .5, inclusive_low=False)
+    max_drawdown = _finite_parameter("max_drawdown", max_drawdown, 0, .9, inclusive_low=False)
+
+    # Hourly candles are reconstructed from the same 1m execution tape. A
+    # right-labelled hourly bar becomes available only at its close timestamp.
+    hourly = minutes.resample("1h", label="right", closed="left").agg({
+        "open": "first", "high": "max", "low": "min",
+        "close": "last", "volume": "sum",
+    }).dropna(subset=["open", "high", "low", "close"])
+    hourly_atr = atr(hourly)
+    hourly_values = hourly_atr.dropna()
+    hourly_times = hourly_values.index
+
+    allowed = {str(item).upper() for item in allowed_strategies} if allowed_strategies else None
+    allowed_sides = {"long"} if long_only else {"long", "short"}
+    cash = float(initial_balance)
+    position = None
+    trades = []
+    equity_curve = []
+    total_fees = 0.0
+    peak_equity = initial_balance
+    day_start_equity = initial_balance
+    risk_day = required_start.date()
+    hard_lock_reason = None
+    cost = (spread_bps + slippage_bps) / 10000.0
+    minute_cursor = int(minutes.index.searchsorted(required_start, side="left"))
+
+    def close_position(raw_price, reason, timestamp, bar_index):
+        nonlocal cash, position, total_fees
+        direction = 1 if position["side"] == "long" else -1
+        exit_price = raw_price * (1 - cost if direction == 1 else 1 + cost)
+        gross = (exit_price - position["entry"]) * position["quantity"] * direction
+        exit_fee = abs(exit_price * position["quantity"]) * fee_rate
+        net = gross - position["entry_fee"] - exit_fee
+        cash += position["margin"] + gross - exit_fee
+        total_fees += exit_fee
+        trades.append({
+            "symbol": position["symbol"], "strategy": position["strategy"],
+            "side": position["side"], "entry": position["entry"], "exit": exit_price,
+            "quantity": position["quantity"], "pnl": net, "gross_pnl": gross,
+            "fees": position["entry_fee"] + exit_fee, "exit_reason": reason,
+            "bars_held": bar_index - position["entry_bar"],
+            "signal_time": position["signal_time"], "entry_time": position["entry_time"],
+            "exit_time": str(timestamp), "closed_at": str(timestamp),
+            "risk_multiplier": position["risk_multiplier"],
+        })
+        position = None
+        return net
+
+    for i in range(61, len(data)):
+        interval_start = pd.Timestamp(data.index[i])
+        interval_end = (pd.Timestamp(data.index[i + 1])
+                        if i + 1 < len(data) else required_end)
+        minute_end = int(minutes.index.searchsorted(interval_end, side="left"))
+        if minute_cursor >= minute_end:
+            continue
+
+        # No pyramiding/re-entry inside a signal candle. If flat at its start,
+        # make exactly one decision using only completed higher-timeframe bars.
+        if position is None and hard_lock_reason is None:
+            failed = False
+            try:
+                window = data.iloc[:i + 1]
+                forecast = volatility_forecast(window)
+                vol_context = {**forecast,
+                    "volatility_regime": forecast.get("volatility_regime", "stable")}
+                regime_report = market_regime(window)
+                anomaly_context = anomaly_detection(window)
+                black_swan = black_swan_risk(anomaly_context, {"risk_headlines": []})
+                _, ranked, _ = generate_ranked_candidates(
+                    window, symbol, regime=regime_report.get("regime", "unknown"),
+                    volatility_regime=vol_context["volatility_regime"],
+                    regime_confidence=float(regime_report.get("confidence", 0) or 0),
+                )
+            except (ValueError, KeyError, TypeError, ZeroDivisionError):
+                failed = True
+                vol_context = {"status": "error", "volatility_regime": "unknown"}
+                anomaly_context = {"anomaly": True}
+                black_swan = {"level": "elevated"}
+                ranked = []
+            throttle = risk_throttle(
+                vol_context,
+                anomaly={"anomaly": failed or bool(anomaly_context.get("anomaly"))},
+                black_swan=black_swan,
+                trade_history=trades,
+                now=interval_start.to_pydatetime(),
+            )
+            risk_multiplier = min(1.0, max(0.0, float(throttle.get("risk_multiplier", 0))))
+            selected = next((signal for signal in ranked
+                if str(signal.side).lower() in allowed_sides
+                and (allowed is None or str(signal.strategy).upper() in allowed)), None)
+            signal_atr = float(atr(data.iloc[:i]).iloc[-1])
+            if selected is not None and risk_multiplier > 0 and math.isfinite(signal_atr) and signal_atr > 0:
+                entry_bar_index = int(minutes.index.searchsorted(interval_start, side="left"))
+                if entry_bar_index < minute_end:
+                    first_bar = minutes.iloc[entry_bar_index]
+                    reference = float(first_bar.open)
+                    adjusted, _ = rebase_signal(selected, reference, signal_atr, max_distance_atr=0.5)
+                    if adjusted is not None:
+                        entry = reference * (1 + cost if adjusted.side == "long" else 1 - cost)
+                        stop, target = float(adjusted.stop), float(adjusted.target)
+                        valid_geometry = (stop < entry < target if adjusted.side == "long"
+                                          else target < entry < stop)
+                        if valid_geometry:
+                            decision = calculate_position_size(
+                                cash, entry, stop, risk_fraction * risk_multiplier,
+                                max_exposure=.25, current_exposure=0,
+                            )
+                            quantity = float(decision.quantity)
+                            margin = quantity * entry
+                            entry_fee = margin * fee_rate
+                            if decision.allowed and quantity > 0 and margin + entry_fee <= cash:
+                                cash -= margin + entry_fee
+                                total_fees += entry_fee
+                                position = {
+                                    "symbol": str(adjusted.symbol), "strategy": str(adjusted.strategy),
+                                    "side": str(adjusted.side), "entry": entry, "stop": stop,
+                                    "target": target, "initial_stop": stop, "best_price": entry,
+                                    "quantity": quantity, "margin": margin, "entry_fee": entry_fee,
+                                    "entry_bar": entry_bar_index, "signal_time": str(data.index[i - 1]),
+                                    "entry_time": str(minutes.index[entry_bar_index]),
+                                    "risk_multiplier": risk_multiplier,
+                                }
+
+        while minute_cursor < minute_end:
+            timestamp = minutes.index[minute_cursor]
+            bar = minutes.iloc[minute_cursor]
+            op, high, low, close = map(float, (bar.open, bar.high, bar.low, bar.close))
+            if not all(math.isfinite(x) and x > 0 for x in (op, high, low, close)):
+                raise ValueError(f"Invalid 1m OHLCV bar at {timestamp}.")
+            current_equity = _mark_equity(cash, position, close, fee_rate, cost)
+            current_day = timestamp.date()
+            if current_day != risk_day:
+                risk_day = current_day
+                day_start_equity = current_equity
+                if hard_lock_reason == "Daily loss limit reached.":
+                    hard_lock_reason = None
+            peak_equity = max(peak_equity, current_equity)
+            if (day_start_equity - current_equity) / max(day_start_equity, 1) >= max_daily_loss:
+                hard_lock_reason = "Daily loss limit reached."
+            elif (peak_equity - current_equity) / max(peak_equity, 1) >= max_drawdown:
+                hard_lock_reason = "Maximum drawdown reached."
+
+            if position is not None:
+                result = resolve_exit(
+                    SimpleNamespace(side=position["side"], stop=position["stop"], target=position["target"]),
+                    op, high, low,
+                )
+                if result.get("status") == "invalid_data":
+                    raise ValueError(f"Invalid 1m exit data at {timestamp}.")
+                if result.get("status") == "exit":
+                    close_position(float(result["price"]), result["reason"], timestamp, minute_cursor)
+                else:
+                    favourable = high if position["side"] == "long" else low
+                    if position["side"] == "long":
+                        position["best_price"] = max(position["best_price"], favourable)
+                    else:
+                        position["best_price"] = min(position["best_price"], favourable)
+                    known_idx = int(hourly_times.searchsorted(timestamp, side="right")) - 1
+                    known_atr = float(hourly_values.iloc[known_idx]) if known_idx >= 0 else None
+                    managed = SimpleNamespace(
+                        symbol=position["symbol"], side=position["side"], entry=position["entry"],
+                        stop=position["stop"], target=position["target"],
+                        initial_stop=position["initial_stop"], initial_stop_estimated=False,
+                        best_price=position["best_price"], opened_at=position["entry_time"],
+                    )
+                    proposed = assess_position(managed, close, known_atr).get("proposed_stop")
+                    if proposed is not None:
+                        if position["side"] == "long" and position["stop"] < proposed < close:
+                            position["stop"] = float(proposed)
+                        elif position["side"] == "short" and close < proposed < position["stop"]:
+                            position["stop"] = float(proposed)
+            equity_curve.append(_mark_equity(cash, position, close, fee_rate, cost))
+            minute_cursor += 1
+
+    final_mark = float(minutes.close.iloc[-1])
+    final_equity = _mark_equity(cash, position, final_mark, fee_rate, cost)
+    curve = pd.Series(equity_curve, dtype=float)
+    returns = curve.pct_change().replace([float("inf"), -float("inf")], float("nan")).dropna()
+    peak = curve.cummax() if len(curve) else pd.Series(dtype=float)
+    drawdowns = (peak - curve) / peak.replace(0, float("nan")) if len(curve) else pd.Series(dtype=float)
+    pnls = [float(t["pnl"]) for t in trades]
+    winners = [p for p in pnls if p > 0]
+    losers = [p for p in pnls if p < 0]
+    gross_wins, gross_losses = sum(winners), abs(sum(losers))
+    downside = returns[returns < 0]
+    return {
+        "initial_balance": round(initial_balance, 2),
+        "final_equity": round(final_equity, 2),
+        "return_pct": round((final_equity / initial_balance - 1) * 100, 4),
+        "trades": len(trades),
+        "win_rate": round(len(winners) / len(trades), 4) if trades else 0,
+        "profit_factor": _ratio(gross_wins, gross_losses),
+        "expectancy": round(sum(pnls) / len(pnls), 4) if pnls else 0,
+        "max_drawdown": round(float(drawdowns.max()), 6) if len(drawdowns) else 0,
+        "sharpe": _ratio(returns.mean(), returns.std(ddof=1)) if len(returns) > 1 else None,
+        "sortino": _ratio(returns.mean(), downside.std(ddof=1)) if len(downside) > 1 else None,
+        "total_fees": round(total_fees, 4),
+        "trade_log": trades,
+        "open_position_at_end": position is not None,
+        "hard_risk_lock": hard_lock_reason,
+        "signal_timeframe": signal_timeframe,
+        "exit_timeframe": "1m",
+        "trailing_atr_timeframe": "1h",
+        "execution_bars": len(equity_curve),
+        "data_start": str(minutes.index[0]),
+        "data_end": str(minutes.index[-1]),
+        "warning": "Research replay only; historical OHLCV cannot reproduce queue position, market impact or guaranteed fills.",
+    }
