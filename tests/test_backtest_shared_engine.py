@@ -96,3 +96,23 @@ def test_backtest_applies_live_loss_streak_throttle_with_simulated_market_time(m
     assert result["trades"] == 6
     assert [trade["risk_multiplier"] for trade in result["trade_log"]] == [1.0, 1.0, 1.0, 0.5, 0.5, 0.25]
     assert all(trade["pnl"] < 0 for trade in result["trade_log"])
+
+
+def test_backtest_enforces_latched_paper_drawdown_limit(monkeypatch):
+    import backend.backtest as backtest
+
+    frame = flat_ohlcv()
+    frame["high"] = 101.5
+    frame["low"] = 98.5
+    signal = Signal("TEST", "long", 100.0, 99.0, 102.0, 0.7,
+                    "TREND_EMA_RSI", "drawdown lock test")
+    monkeypatch.setattr(
+        backtest, "generate_ranked_candidates",
+        lambda data, symbol, **kwargs: ([signal], [signal], {"status": "complete"}),
+    )
+    result = backtest.run_backtest(
+        frame, fee_rate=0, spread_bps=0, slippage_bps=0,
+        volatility_regime="stable", max_drawdown=0.001,
+    )
+    assert result["trades"] == 1
+    assert result["hard_risk_lock"] == "Maximum drawdown reached."
