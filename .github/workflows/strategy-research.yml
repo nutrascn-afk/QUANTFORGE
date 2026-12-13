@@ -2,8 +2,6 @@ name: QUANTFORGE historical strategy research
 
 on:
   workflow_dispatch:
-  push:
-    branches: [quant/research-engine-consolidation]
 
 concurrency:
   group: quantforge-historical-strategy-research-${{ github.sha }}
