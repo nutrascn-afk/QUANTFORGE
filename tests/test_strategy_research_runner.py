@@ -43,10 +43,12 @@ def test_research_resamples_only_complete_4h_candles_from_hourly_history():
     }, index=index)
     hourly.attrs["provider"] = "CCXT/test"
 
-    result = _resample_hourly_to_4h(hourly)
+    result = _resample_hourly_to_4h(hourly, start + pd.Timedelta(hours=8))
 
-    assert len(result) == 2
-    assert list(result.index) == [start, start + pd.Timedelta(hours=4)]
+    assert len(result) == 3
+    assert list(result.index) == [
+        start, start + pd.Timedelta(hours=4), start + pd.Timedelta(hours=8)
+    ]
     assert result.iloc[0]["high"] == 105.0
     assert result.iloc[0]["close"] == 104.0
     assert "1h resampled to 4h" in result.attrs["provider"]
