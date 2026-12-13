@@ -1642,7 +1642,12 @@ def _fetch_backtest_signal_history(symbol, market, timeframe, start, end, max_ba
       "close": "last", "volume": "sum",
   })
   counts = grouped["close"].count()
-  frame = frame.loc[counts == 4].dropna(subset=["open", "high", "low", "close"])
+  current_bucket = pd.Timestamp(end).floor("4h")
+  complete_buckets = counts == 4
+  current_partial_bucket = (counts.index == current_bucket) & (counts >= 1)
+  frame = frame.loc[complete_buckets | current_partial_bucket].dropna(
+      subset=["open", "high", "low", "close"]
+  )
   frame.attrs["provider"] = f"{hourly.attrs.get('provider', 'CCXT')} (1h resampled to 4h)"
   if frame.empty:
    raise ValueError("The hourly provider history could not form complete 4h candles.") from exc
@@ -1691,17 +1696,21 @@ def _run_api_backtest(req):
       signal_start, now, bar_limit
   )
   completed_boundary = now.floor(duration)
-  signal_frame = signal_frame.loc[signal_frame.index < completed_boundary]
+  # Keep the current forming signal candle as the final interval marker.
+  # Strategy functions intentionally drop that last row when generating signals.
+  signal_frame = signal_frame.loc[signal_frame.index <= completed_boundary]
   if len(signal_frame) < 63:
-   raise ValueError("At least 63 completed signal candles are required for one-minute replay.")
+   raise ValueError("At least 63 signal candles including the forming interval marker are required.")
+  if pd.Timestamp(signal_frame.index[-1]) != completed_boundary:
+   raise ValueError("Provider did not return the current forming signal candle; refusing a one-bar-late replay.")
   first_eval = pd.Timestamp(signal_frame.index[61])
   # ATR validation requires 60 completed hourly bars before the first
   # execution interval, including for short requested signal-history windows.
   minute_start = max(first_eval - pd.Timedelta(hours=60),
                      pd.Timestamp(signal_frame.index[0]))
-  minute_end = pd.Timestamp(signal_frame.index[-1]) + duration - pd.Timedelta(minutes=1)
+  # Replay the current interval only through the latest completed 1m candle.
   minute_frame = _fetch_backtest_minute_history(
-      req.symbol, req.market, minute_start, minute_end
+      req.symbol, req.market, minute_start, now
   )
   result = run_intrabar_backtest(
       signal_frame, minute_frame, req.timeframe,
