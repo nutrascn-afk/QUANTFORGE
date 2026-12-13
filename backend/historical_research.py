@@ -74,6 +74,7 @@ def _run_job(job_id, initial_balance):
         job.update(status="running", started_at=datetime.now(timezone.utc).isoformat())
     assets = []
     curves = []
+    price_curves = []
     errors = []
     universe_count = sum(len(items) for items in UNIVERSE.values())
     per_asset_capital = float(initial_balance) / universe_count
@@ -100,6 +101,7 @@ def _run_job(job_id, initial_balance):
                 if curve.empty:
                     raise ValueError("Backtest produced an empty equity curve.")
                 curves.append(curve)
+                price_curves.append((frame["close"] / float(frame["close"].iloc[0]) * allocation).rename(symbol))
                 assets.append({
                     "market": market, "symbol": symbol, "status": "complete",
                     "provider": frame.attrs.get("provider", "unknown"),
@@ -138,10 +140,9 @@ def _run_job(job_id, initial_balance):
     allocation = float(initial_balance) / universe_count
     equity_frames = []
     benchmark_frames = []
-    for asset, curve in zip([a for a in assets if a["status"] == "complete"], curves):
+    for asset, curve, prices in zip([a for a in assets if a["status"] == "complete"], curves, price_curves):
         equity_frames.append((curve / per_asset_capital * allocation).rename(asset["symbol"]))
-        prices = _fetch_daily(asset["symbol"], asset["market"])["close"]
-        benchmark_frames.append((prices / prices.iloc[0] * allocation).rename(asset["symbol"]))
+        benchmark_frames.append(prices)
     equity = pd.concat(equity_frames, axis=1).sort_index().ffill().fillna(0).sum(axis=1)
     benchmark = pd.concat(benchmark_frames, axis=1).sort_index().ffill().fillna(0).sum(axis=1)
     # Retain monthly points for a compact response and graph.
