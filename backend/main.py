@@ -1625,7 +1625,11 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
      continue
    portfolio_budget=dynamic_risk_budget(fresh_budget_frames,symbol,open_positions_snapshot)
    try:
-    base_risk_multiplier=float(analysis.get("risk_multiplier",1.0))
+    # AgentPipeline already combines specialist throttle and its local budget.
+    # Rebuild from the raw throttle here so the cross-market budget is applied once.
+    base_risk_multiplier=float(
+        analysis.get("specialists",{}).get("risk_throttle",{}).get("risk_multiplier",0.0)
+    )
    except (TypeError,ValueError,OverflowError):
     base_risk_multiplier=0.0
    if not math.isfinite(base_risk_multiplier) or base_risk_multiplier<=0:
@@ -1744,14 +1748,9 @@ def resume():
  return {"paused":False}
 
 @app.post("/api/close/{symbol:path}")
-def close(symbol:str,price:float):
- with broker_lock: result=broker.close(symbol,price)
- if result.get("closed"):
-  store.log("trade",result)
-  persist_broker_state()
-  try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
-  except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
- return result
+def close(symbol:str):
+ """Compatibility alias: never accept a client-supplied execution price."""
+ return close_current(symbol)
 
 @app.post("/api/close-current/{symbol:path}")
 def close_current(symbol:str):
