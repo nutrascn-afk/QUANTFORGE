@@ -54,3 +54,24 @@ def test_candles_since_rejects_unbounded_or_invalid_requests():
         assert "max_bars" in str(exc)
     else:
         raise AssertionError("excessive max_bars must be rejected")
+
+def test_incremental_history_accepts_fewer_than_sixty_valid_bars(monkeypatch):
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    rows = [[int(start.timestamp() * 1000) + i * 60_000,
+             100.0, 101.0, 99.0, 100.5, 10.0] for i in range(5)]
+
+    class FakeExchange:
+        has = {"fetchOHLCV": True}
+        def __init__(self, config):
+            pass
+        def parse_timeframe(self, timeframe):
+            return 60
+        def fetch_ohlcv(self, symbol, timeframe, since, limit):
+            return [row for row in rows if row[0] >= since][:limit]
+
+    monkeypatch.setenv("CRYPTO_EXCHANGE", "fake")
+    monkeypatch.setitem(sys.modules, "ccxt", SimpleNamespace(fake=FakeExchange))
+    frame = MarketData().candles_since("BTC/USD", "crypto", "1m",
+        since=start, until=start + pd.Timedelta(minutes=4), max_bars=100)
+    assert len(frame) == 5
+    assert frame.index.is_monotonic_increasing
