@@ -58,7 +58,7 @@ def _curve_from_result(frame, result):
     return pd.Series(values, index=frame.index, dtype=float)
 
 
-def _metrics(curve: pd.Series):
+def _metrics(curve: pd.Series, annualization=252):
     clean = curve.dropna()
     if len(clean) < 2:
         return {}
@@ -68,8 +68,9 @@ def _metrics(curve: pd.Series):
     dd = (clean / peak) - 1
     total = (clean.iloc[-1] / clean.iloc[0] - 1) * 100
     cagr = ((clean.iloc[-1] / clean.iloc[0]) ** (1 / years) - 1) * 100 if clean.iloc[-1] > 0 else -100
-    vol = returns.std(ddof=1) * math.sqrt(252) if len(returns) > 1 else 0
-    sharpe = (returns.mean() * 252 / vol) if vol > 0 else None
+    annualization = 365 if annualization == 365 else 252
+    vol = returns.std(ddof=1) * math.sqrt(annualization) if len(returns) > 1 else 0
+    sharpe = (returns.mean() * annualization / vol) if vol > 0 else None
     return {
         "start_equity": round(float(clean.iloc[0]), 2),
         "final_equity": round(float(clean.iloc[-1]), 2),
@@ -79,6 +80,7 @@ def _metrics(curve: pd.Series):
         "annualized_volatility_pct": round(float(vol * 100), 3),
         "sharpe_daily": round(float(sharpe), 3) if sharpe is not None else None,
         "observations": int(len(clean)),
+        "annualization_factor": annualization,
     }
 
 
@@ -149,9 +151,9 @@ def _run(universe, settings_snapshot):
                 "expectancy": result.get("expectancy"),
                 "fees": result.get("total_fees"),
                 "hard_risk_lock": result.get("hard_risk_lock"),
-                **_metrics(curve),
+                **_metrics(curve, annualization=365 if market == "crypto" else 252),
                 "out_of_sample": {
-                    **_metrics(oos_curve),
+                    **_metrics(oos_curve, annualization=365 if market == "crypto" else 252),
                     "trades": int(oos_result.get("trades", 0)),
                     "win_rate_pct": round(float(oos_result.get("win_rate", 0)) * 100, 2),
                     "profit_factor": oos_result.get("profit_factor"),
@@ -227,12 +229,12 @@ def _run(universe, settings_snapshot):
                      "assets_requested": len(requested), "assets_with_data": len(fetched),
                      "assets_backtested": len(curves), "assets_failed": len(errors),
                      "bars_total": sum(len(frame) for frame in fetched.values())},
-        "portfolio": _metrics(portfolio_equity),
-        "buy_hold_benchmark": _metrics(benchmark_equity),
+        "portfolio": _metrics(portfolio_equity, annualization=365),
+        "buy_hold_benchmark": _metrics(benchmark_equity, annualization=365),
         "out_of_sample": {
             "method": "Chronological 70/30 holdout per asset; fixed strategy rules; no parameter fitting on the holdout.",
-            "portfolio": _metrics(oos_portfolio_equity),
-            "buy_hold_benchmark": _metrics(oos_benchmark_equity),
+            "portfolio": _metrics(oos_portfolio_equity, annualization=365),
+            "buy_hold_benchmark": _metrics(oos_benchmark_equity, annualization=365),
             "trades": sum(int(row.get("out_of_sample", {}).get("trades", 0)) for row in asset_rows if row["status"] == "complete"),
         },
         "trades": trade_count, "markets": market_summary,
