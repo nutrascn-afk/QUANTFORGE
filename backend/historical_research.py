@@ -131,7 +131,7 @@ def _run(universe, settings_snapshot):
             curves[(market, symbol)] = curve
             # Chronological 70/30 holdout. Parameters are fixed; the test segment
             # is evaluated only after a full-history indicator warm-up.
-            split = max(61, min(len(frame) - 60, int(len(frame) * 0.70)))
+            split = max(61, min(len(frame) - 1, int(len(frame) * 0.70)))
             oos_result = run_backtest(frame, evaluation_start=split, **common)
             oos_curve = _curve_from_result(frame.iloc[split:], oos_result)
             oos_curves[(market, symbol)] = oos_curve
