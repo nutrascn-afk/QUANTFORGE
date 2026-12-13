@@ -139,3 +139,13 @@ def test_scan_watchdog_flags_missing_first_cycle_after_grace():
         assert status["uptime_seconds"] > status["stale_after_seconds"]
     finally:
         main.last_auto_scan_cycle = previous
+
+
+def test_historical_research_dashboard_and_status_are_available():
+    page = request("GET", "/historical-research")
+    assert page.status_code == 200
+    assert "Historical Multi-Market Replay" in page.text
+
+    status = request("GET", "/api/research/historical")
+    assert status.status_code == 200
+    assert status.json()["status"] in {"idle", "running", "complete", "error"}
