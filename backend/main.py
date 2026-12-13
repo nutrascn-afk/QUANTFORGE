@@ -1808,11 +1808,9 @@ def close_current(symbol:str):
     with broker_lock:
         if symbol not in broker.positions:
             raise HTTPException(404,"No open paper position for this symbol.")
-        last_mark=broker.marks.get(symbol)
 
     price=None
-    price_source="last_known_mark"
-    warning=None
+    price_source="fresh_1m_close"
     try:
         frame=market_data.candles(symbol,market_for_symbol(symbol),"1m",100)
         if frame is not None and len(frame)>=30:
@@ -1830,14 +1828,7 @@ def close_current(symbol:str):
         pass
 
     if price is None:
-        try:
-            last_mark=float(last_mark)
-        except (TypeError,ValueError,OverflowError):
-            last_mark=None
-        if last_mark is None or not math.isfinite(last_mark) or last_mark<=0:
-            raise HTTPException(503,"No fresh quote or valid saved mark is available; position left unchanged.")
-        price=last_mark
-        warning="Fresh market data unavailable; closed at the last saved paper mark."
+        raise HTTPException(503,"No fresh market quote is available; manual close was not executed.")
 
     with broker_lock:
         result=broker.close(symbol,price,"manual")
@@ -1848,5 +1839,5 @@ def close_current(symbol:str):
             notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
         except Exception as exc:
             store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
-        return {**result,"price_source":price_source,"warning":warning}
+        return {**result,"price_source":price_source}
     return result
