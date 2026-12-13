@@ -21,7 +21,7 @@ def test_volatility_is_not_haircut_twice_by_portfolio_budget():
     assert calm["risk_scale"] == 1.0
     assert volatile["risk_scale"] == 1.0
     assert volatile["volatility_scale"] == 1.0
-    assert "correlation-only" in volatile["method"]
+    assert "correlation-only" in volatile["method"].lower()
 
 
 def test_high_correlation_to_held_position_reduces_risk_budget():
