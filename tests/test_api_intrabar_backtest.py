@@ -53,9 +53,11 @@ def test_non_crypto_api_backtest_discloses_no_intrabar_replay(monkeypatch):
         "volume": [1000.0] * 70,
     }, index=pd.date_range("2026-01-01", periods=70, freq="1h", tz="UTC"))
     monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
-    monkeypatch.setattr(main, "run_backtest", lambda *args, **kwargs: {
-        "trades": 0, "warning": "signal-timeframe replay"
-    })
+    captured = {}
+    def fake_backtest(*args, **kwargs):
+        captured.update(kwargs)
+        return {"trades": 0, "warning": "signal-timeframe replay"}
+    monkeypatch.setattr(main, "run_backtest", fake_backtest)
     monkeypatch.setattr(main.store, "log", lambda *args, **kwargs: None)
 
     result = main.backtest(BacktestRequest(
@@ -65,3 +67,6 @@ def test_non_crypto_api_backtest_discloses_no_intrabar_replay(monkeypatch):
     assert result["intrabar_replay"] is False
     assert result["execution_timeframe"] == "1h"
     assert "does not claim 1m intrabar replay" in result["warning"]
+    assert captured["max_exposure"] == main.settings.max_exposure
+    assert captured["max_daily_loss"] == main.settings.max_daily_loss
+    assert captured["max_drawdown"] == main.settings.max_drawdown
