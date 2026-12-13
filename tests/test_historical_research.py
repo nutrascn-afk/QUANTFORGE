@@ -36,8 +36,8 @@ def test_backtest_exposes_equity_curve_for_full_and_holdout_windows():
         "open": close, "high": close + 1.0, "low": close - 1.0,
         "close": close, "volume": 10000.0,
     }, index=index)
-    full = run_backtest(frame, symbol="TEST")
+    full = run_backtest(frame, symbol="TEST", include_equity_curve=True)
     split = 90
-    holdout = run_backtest(frame, evaluation_start=split, symbol="TEST")
+    holdout = run_backtest(frame, evaluation_start=split, symbol="TEST", include_equity_curve=True)
     assert len(full["_equity_curve"]) == len(frame)
     assert len(holdout["_equity_curve"]) == len(frame) - split
