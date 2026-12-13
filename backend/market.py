@@ -284,7 +284,10 @@ class MarketData:
             if last_stamp is None:
                 break
             cursor = last_stamp + step_ms
-            if cursor <= previous_cursor or len(page) < request_limit:
+            # Some exchanges impose a lower hard page size than requested.
+            # A short non-empty page is not proof of end-of-history; ask again
+            # from the next timestamp and stop only on an empty/non-advancing page.
+            if cursor <= previous_cursor:
                 break
         if not rows:
             return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
