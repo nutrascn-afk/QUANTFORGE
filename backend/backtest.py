@@ -379,6 +379,7 @@ def run_backtest(
     buy_hold = (final_mark / first_close - 1) * 100 if first_close > 0 else 0.0
 
     return {
+        "_equity_curve": [round(float(value), 8) for value in equity_curve],
         "initial_balance": round(initial_balance, 2),
         "final_equity": round(final_equity, 2),
         "return_pct": round((final_equity / initial_balance - 1) * 100, 2),
