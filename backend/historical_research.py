@@ -193,6 +193,9 @@ def _run_job(job_id, initial_balance):
         "by_market": by_market,
         "assets": [{k: v for k, v in a.items() if k not in {"equity_curve", "trade_log"}}
                    for a in assets],
+        "trade_log": [{**trade, "market": asset["market"]}
+                       for asset in assets if asset["status"] == "complete"
+                       for trade in asset["trade_log"]],
         "errors": errors,
         "methodology": {
             "strategy": "QUANTFORGE shared live strategy ensemble and risk controls",
