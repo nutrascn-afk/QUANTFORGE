@@ -97,3 +97,24 @@ def test_archive_reset_rolls_back_if_new_state_cannot_be_saved(monkeypatch):
     assert len(persist_calls) == 2
     assert main.broker is original_broker
     assert main.broker.export_state() == before
+
+def test_archive_reset_blocks_entries_if_rollback_persistence_also_fails(monkeypatch):
+    import backend.main as main
+    original_broker = main.broker
+    monkeypatch.setattr(main, "broker", original_broker)
+
+    class FakeCloud:
+        enabled = True
+        def archive_paper_account(self, snapshot):
+            return {"archive_id": "archive-test", "verified": True}
+        def load_state(self):
+            return main.broker.export_state()
+
+    monkeypatch.setattr(main, "cloud_store", FakeCloud())
+    monkeypatch.setattr(main, "persist_broker_state", lambda: False)
+    response = post_archive_reset()
+
+    assert response.status_code == 503
+    assert main.broker is original_broker
+    assert main.broker.paused is True
+    assert "rollback persistence failed" in main.broker.lock_reason.lower()
