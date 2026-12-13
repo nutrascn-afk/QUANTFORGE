@@ -151,3 +151,9 @@ footer{color:#8193a9;letter-spacing:.035em;border-top:1px solid #1b2c40;margin-t
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
+
+.section-nav{display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:thin;padding:7px 8px;margin:6px 0 8px;background:#0b1929;border:1px solid #20344b;border-radius:6px}
+.section-nav a{flex:0 0 auto;color:#93a8bf;text-decoration:none;font-size:10px;font-weight:600;padding:7px 11px;border:1px solid transparent;border-radius:4px;transition:background .16s ease,color .16s ease,border-color .16s ease}
+.section-nav a:hover,.section-nav a:focus-visible{background:#142b43;color:#dceafa;border-color:#294968}
+.section-nav a:focus-visible{outline:2px solid #78b9f4;outline-offset:1px}
+@media(max-width:760px){.section-nav{gap:2px;padding:5px}.section-nav a{padding:7px 9px;font-size:9px}}
