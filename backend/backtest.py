@@ -77,6 +77,7 @@ def run_backtest(
     regime_confidence=0.0,
     trailing_atr_frame=None,
     symbol="BACKTEST",
+    include_equity_curve=False,
 ):
     """Replay the live strategy ensemble and shared sizing/exit rules.
 
@@ -379,7 +380,8 @@ def run_backtest(
     buy_hold = (final_mark / first_close - 1) * 100 if first_close > 0 else 0.0
 
     return {
-        "_equity_curve": [round(float(value), 8) for value in equity_curve],
+        **({"_equity_curve": [round(float(value), 8) for value in equity_curve]}
+           if include_equity_curve else {}),
         "initial_balance": round(initial_balance, 2),
         "final_equity": round(final_equity, 2),
         "return_pct": round((final_equity / initial_balance - 1) * 100, 2),
