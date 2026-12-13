@@ -439,6 +439,8 @@ def run_intrabar_backtest(
     allowed_strategies=None,
     symbol="BTC/USDT",
     market="crypto",
+    evaluation_start=61,
+    trailing_enabled=True,
 ):
     """Replay higher-timeframe signals with the live 1m exit supervisor.
 
@@ -462,7 +464,9 @@ def run_intrabar_backtest(
         raise ValueError("Minute execution history must be strictly chronological and unique.")
     if len(data) < 63:
         raise ValueError("At least 63 signal-timeframe candles are required.")
-    first_eval = data.index[61]
+    if isinstance(evaluation_start, bool) or not isinstance(evaluation_start, int) or not 61 <= evaluation_start < len(data):
+        raise ValueError("evaluation_start must be an integer within the signal history, at or after bar 61.")
+    first_eval = data.index[evaluation_start]
     required_start = pd.Timestamp(first_eval)
     required_end = pd.Timestamp(data.index[-1]) + durations[signal_timeframe]
     if minutes.index[0] > required_start or minutes.index[-1] < required_end - pd.Timedelta(minutes=1):
@@ -526,7 +530,7 @@ def run_intrabar_backtest(
         position = None
         return net
 
-    for i in range(61, len(data)):
+    for i in range(evaluation_start, len(data)):
         interval_start = pd.Timestamp(data.index[i])
         interval_end = (pd.Timestamp(data.index[i + 1])
                         if i + 1 < len(data) else required_end)
@@ -643,7 +647,8 @@ def run_intrabar_backtest(
                         initial_stop=position["initial_stop"], initial_stop_estimated=False,
                         best_price=position["best_price"], opened_at=position["entry_time"],
                     )
-                    proposed = assess_position(managed, close, known_atr).get("proposed_stop")
+                    proposed = (assess_position(managed, close, known_atr).get("proposed_stop")
+                                if trailing_enabled else None)
                     if proposed is not None:
                         if position["side"] == "long" and position["stop"] < proposed < close:
                             position["stop"] = float(proposed)
@@ -679,6 +684,8 @@ def run_intrabar_backtest(
         "open_position_at_end": position is not None,
         "hard_risk_lock": hard_lock_reason,
         "signal_timeframe": signal_timeframe,
+        "evaluation_start": evaluation_start,
+        "trailing_enabled": bool(trailing_enabled),
         "exit_timeframe": "1m",
         "trailing_atr_timeframe": "1h",
         "execution_bars": len(equity_curve),
