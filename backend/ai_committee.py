@@ -33,11 +33,22 @@ def parse_committee_report(report: Any) -> tuple[str | None, str | None]:
             return None, "invalid_json"
     if not isinstance(payload, dict):
         return None, "invalid_schema"
+    def valid_text_or_text_list(value: Any) -> bool:
+        # Gemini sometimes serializes concise risk fields as prose strings even
+        # when the requested JSON contract permits a list. Accept either form,
+        # but reject numbers, objects, and lists containing non-text values.
+        if isinstance(value, str):
+            return bool(value.strip())
+        return isinstance(value, list) and all(
+            isinstance(item, str) and item.strip() for item in value
+        )
+
     if (not isinstance(payload.get("assessment"), str)
             or not payload["assessment"].strip()
             or not isinstance(payload.get("strongest_evidence"), str)
-            or not isinstance(payload.get("main_risks"), list)
-            or not isinstance(payload.get("missing_information"), list)):
+            or not payload["strongest_evidence"].strip()
+            or not valid_text_or_text_list(payload.get("main_risks"))
+            or not valid_text_or_text_list(payload.get("missing_information"))):
         return None, "invalid_schema"
     verdict = str(payload.get("verdict", "")).strip().lower()
     if verdict not in _ALLOWED_VERDICTS:
