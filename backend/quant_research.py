@@ -330,7 +330,14 @@ def monte_carlo_trade_paths(trades, simulations=1000, seed=7, initial_balance=10
 
 def walk_forward_validation(frame, params, initial_balance=10000.0, fee_rate=.001,
                             spread_bps=2, slippage_bps=3, risk_fraction=.005, folds=4):
-    """Sequential out-of-sample folds using fixed parameters; no fitting on test folds."""
+    """Evaluate sequential OOS folds with pre-fold history available for indicators.
+
+    Trading and performance accounting start exactly at each fold boundary,
+    while the backtest receives only data up to that fold's end. This preserves
+    indicator warm-up without allowing future bars into an earlier fold.
+    Parameters remain fixed (no fitting on test folds) and simulated capital
+    resets per fold.
+    """
     from .backtest import run_backtest
     data=frame.copy()
     if len(data)<240:
@@ -338,18 +345,29 @@ def walk_forward_validation(frame, params, initial_balance=10000.0, fee_rate=.00
     count=max(2,min(int(folds),8));fold_size=len(data)//(count+1);results=[]
     if fold_size<60:
         return {"status":"insufficient_data","folds":[]}
+    fold_params=dict(params or {})
+    # evaluation_start is controlled by this validator, never by caller params.
+    fold_params.pop("evaluation_start",None)
     for index in range(1,count+1):
         start=index*fold_size;end=min((index+1)*fold_size,len(data))
         test=data.iloc[start:end]
         if len(test)<60:continue
-        metrics=run_backtest(test,initial_balance,fee_rate,spread_bps,slippage_bps,risk_fraction,**params)
-        results.append({"fold":index,"bars":len(test),"return_pct":metrics["return_pct"],
-                        "trades":metrics["trades"],"win_rate":metrics["win_rate"],
-                        "max_drawdown":metrics["max_drawdown"]})
+        history=data.iloc[:end]
+        metrics=run_backtest(
+            history,initial_balance,fee_rate,spread_bps,slippage_bps,
+            risk_fraction,evaluation_start=start,**fold_params
+        )
+        results.append({
+            "fold":index,"bars":len(test),"warmup_bars":start,
+            "oos_start":str(test.index[0]),"oos_end":str(test.index[-1]),
+            "return_pct":metrics["return_pct"],"trades":metrics["trades"],
+            "win_rate":metrics["win_rate"],"max_drawdown":metrics["max_drawdown"],
+        })
     if not results:return {"status":"insufficient_data","folds":[]}
     returns=[x["return_pct"] for x in results]
     return {"status":"complete","folds":results,"average_return_pct":round(sum(returns)/len(returns),3),
             "positive_folds":sum(x>0 for x in returns),"fold_count":len(results),
+            "evaluation":"Out-of-sample trading only; each fold uses strictly prior history for indicator warm-up.",
             "warning":"Fixed-parameter sequential evaluation; it does not optimize parameters and each fold resets simulated capital."}
 
 
