@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/keepalive.yml"
+      - "backend/**"
+      - "frontend/**"
+      - "render.yaml"
+      - "requirements.txt"
   schedule:
     # Offset from minute 0 to reduce GitHub Actions high-load scheduling delays.
     - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
