@@ -1,6 +1,7 @@
 """Twenty-role QUANTFORGE decision pipeline. Data-limited agents report unavailable instead of inventing inputs."""
 from .gemini_client import generate_content
-from .strategies import generate_all_signals, rank_strategy_candidates, route_signals
+from .strategies import generate_all_signals, route_signals
+from .engine import rank_candidates as rank_strategy_candidates
 from .specialists import (market_regime, anomaly_detection, correlation_analysis,
     news_analysis, sentiment_analysis, position_supervisor)
 from .portfolio_budget import dynamic_risk_budget

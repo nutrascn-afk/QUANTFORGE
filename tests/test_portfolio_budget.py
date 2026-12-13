@@ -12,14 +12,16 @@ def frame(volatility, phase=0.0, n=240):
     return pd.DataFrame({"close": close}, index=index)
 
 
-def test_inverse_volatility_budget_scales_down_higher_volatility_asset():
+def test_volatility_is_not_haircut_twice_by_portfolio_budget():
     frames = {"calm": frame(0.001), "volatile": frame(0.01, phase=1.1)}
     calm = dynamic_risk_budget(frames, "calm")
     volatile = dynamic_risk_budget(frames, "volatile")
     assert calm["status"] == "complete"
     assert volatile["status"] == "complete"
     assert calm["risk_scale"] == 1.0
-    assert 0 < volatile["risk_scale"] < calm["risk_scale"]
+    assert volatile["risk_scale"] == 1.0
+    assert volatile["volatility_scale"] == 1.0
+    assert "correlation-only" in volatile["method"].lower()
 
 
 def test_high_correlation_to_held_position_reduces_risk_budget():

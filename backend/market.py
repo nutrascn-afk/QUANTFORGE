@@ -90,12 +90,12 @@ class MarketData:
             self._record_failure(exc)
             raise
 
-    def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown"):
+    def _finalize(self, frame, timeframe, limit, resample_4h=False, provider="unknown", min_bars=60):
         frame = frame.copy()
         frame.index = pd.to_datetime(frame.index, utc=True)
         if resample_4h:
             frame = _resample_ohlcv(frame, timeframe)
-        result = validate_ohlcv(frame).tail(limit)
+        result = validate_ohlcv(frame, min_bars=min_bars).tail(limit)
         result.attrs["provider"] = provider
         return result
 
@@ -234,3 +234,66 @@ class MarketData:
         if not exchange.has.get("fetchOrderBook"):
             raise ValueError(f"{exchange_id} does not expose public order-book data.")
         return exchange.fetch_order_book(symbol, limit=max(5, min(int(limit), 50)))
+
+    def candles_since(self, symbol, market="crypto", timeframe="1m", since=None,
+                      until=None, max_bars=20000):
+        """Fetch bounded historical candles from a timestamp, paginating CCXT where supported.
+
+        Traditional-market providers expose only their provider-limited recent window;
+        callers must verify the returned coverage and fail closed on gaps.
+        """
+        if since is None:
+            raise ValueError("since is required for historical candle retrieval.")
+        if isinstance(max_bars, bool) or not isinstance(max_bars, int) or not 60 <= max_bars <= 50000:
+            raise ValueError("max_bars must be between 60 and 50000.")
+        start = pd.Timestamp(since)
+        start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+        end = pd.Timestamp.now(tz="UTC") if until is None else pd.Timestamp(until)
+        end = end.tz_localize("UTC") if end.tzinfo is None else end.tz_convert("UTC")
+        if end < start:
+            raise ValueError("until must not precede since.")
+        if market != "crypto":
+            frame = self.candles(symbol, market, timeframe, 2000)
+            return frame.loc[(frame.index >= start) & (frame.index <= end)].copy()
+
+        exchange_id = os.getenv("CRYPTO_EXCHANGE", "kraken").lower()
+        import ccxt
+        exchange_type = getattr(ccxt, exchange_id, None)
+        if exchange_type is None:
+            raise ValueError(f"Unsupported CCXT exchange: {exchange_id}")
+        exchange = exchange_type({"enableRateLimit": True, "timeout": 15000})
+        if not exchange.has.get("fetchOHLCV"):
+            raise ValueError(f"{exchange_id} does not expose historical OHLCV pagination.")
+        step_ms = int(exchange.parse_timeframe(timeframe) * 1000)
+        cursor = int(start.timestamp() * 1000)
+        end_ms = int(end.timestamp() * 1000)
+        page_size = min(1000, max_bars)
+        rows = {}
+        while cursor <= end_ms and len(rows) < max_bars:
+            request_limit = min(page_size, max_bars-len(rows))
+            page = exchange.fetch_ohlcv(symbol, timeframe=timeframe, since=cursor, limit=request_limit)
+            if not page:
+                break
+            previous_cursor = cursor
+            valid_page = [row for row in page if row and len(row) >= 6]
+            for row in valid_page:
+                stamp = int(row[0])
+                if cursor <= stamp <= end_ms:
+                    rows[stamp] = row[:6]
+            last_stamp = max((int(row[0]) for row in valid_page), default=None)
+            if last_stamp is None:
+                break
+            cursor = last_stamp + step_ms
+            # Some exchanges impose a lower hard page size than requested.
+            # A short non-empty page is not proof of end-of-history; ask again
+            # from the next timestamp and stop only on an empty/non-advancing page.
+            if cursor <= previous_cursor:
+                break
+        if not rows:
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
+                                index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+        frame = pd.DataFrame(list(rows.values()),
+                             columns=["timestamp", "open", "high", "low", "close", "volume"])
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
+        frame = frame.sort_values("timestamp").set_index("timestamp")
+        return self._finalize(frame, timeframe, max_bars, provider=f"CCXT/{exchange_id}", min_bars=1)

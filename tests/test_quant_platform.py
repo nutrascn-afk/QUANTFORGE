@@ -32,16 +32,20 @@ def test_regime_router_selects_mean_reversion_in_sideways_market():
         Signal("X","long",100,95,110,.7,"TREND_EMA_RSI","trend"),
         Signal("X","short",100,105,90,.8,"MEAN_REVERSION_BB_RSI","reversion"),
     ]
-    assert [s.strategy for s in route_signals(signals,"sideways","stable")]==["MEAN_REVERSION_BB_RSI"]
+    ranked=route_signals(signals,"sideways","stable")
+    assert ranked[0].strategy=="MEAN_REVERSION_BB_RSI"
+    assert {s.strategy for s in ranked}=={"MEAN_REVERSION_BB_RSI","TREND_EMA_RSI"}
 
 
-def test_regime_router_prefers_breakout_during_expanding_bullish_regime():
+def test_regime_router_keeps_breakout_eligible_during_expanding_bullish_regime():
     signals=[
         Signal("X","long",100,95,110,.9,"TREND_EMA_RSI","trend"),
         Signal("X","long",100,95,110,.6,"DONCHIAN_BREAKOUT","breakout"),
         Signal("X","short",100,105,90,.8,"MEAN_REVERSION_BB_RSI","reversion"),
     ]
-    assert [s.strategy for s in route_signals(signals,"bullish","expanding")]==["DONCHIAN_BREAKOUT"]
+    ranked=route_signals(signals,"bullish","expanding")
+    assert "DONCHIAN_BREAKOUT" in {s.strategy for s in ranked}
+    assert len(ranked)==3
 
 
 def test_risk_throttle_never_increases_base_risk_and_blocks_anomaly():

@@ -8,6 +8,7 @@ from threading import Lock,RLock
 import hmac
 import hashlib
 import json
+import pandas as pd
 from datetime import datetime,timezone
 from fastapi import FastAPI,HTTPException,Query,Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,7 +28,8 @@ from .ai_providers import run_independent_reviews,provider_status,configure_quot
 from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
     record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
-from .backtest import run_backtest
+from .engine import rebase_signal, resolve_exit
+from .backtest import run_backtest, run_intrabar_backtest
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
@@ -676,18 +678,59 @@ async def auto_scan_loop():
         await asyncio.sleep(max(1.0,settings.scan_interval_seconds-elapsed))
 
 
+def _fetch_complete_minute_history(symbol, market, since, until=None, max_pages=100):
+    """Page all required 1m bars; never silently truncate a long outage."""
+    if not hasattr(market_data, "candles_since"):
+        return market_data.candles(symbol, market, "1m", 2000)
+    cursor = pd.Timestamp(since)
+    cursor = cursor.tz_localize("UTC") if cursor.tzinfo is None else cursor.tz_convert("UTC")
+    end = pd.Timestamp.now(tz="UTC").floor("min") if until is None else pd.Timestamp(until)
+    end = end.tz_localize("UTC") if end.tzinfo is None else end.tz_convert("UTC")
+    frames = []
+    for _ in range(max_pages):
+        page = market_data.candles_since(
+            symbol, market, "1m", since=cursor, until=end, max_bars=50000
+        )
+        if page is None or page.empty:
+            break
+        page = page.sort_index()
+        frames.append(page)
+        last_stamp = pd.Timestamp(page.index[-1])
+        last_stamp = last_stamp.tz_localize("UTC") if last_stamp.tzinfo is None else last_stamp.tz_convert("UTC")
+        next_cursor = last_stamp + pd.Timedelta(minutes=1)
+        if next_cursor <= cursor or next_cursor > end:
+            break
+        cursor = next_cursor
+        if len(page) < 50000:
+            # A provider may impose a smaller page limit. Continue until it
+            # returns no newer rows; a short page alone is not end-of-history.
+            continue
+    else:
+        if cursor <= end:
+            raise RuntimeError("One-minute history exceeded the safe pagination limit; refusing to advance the position.")
+    if not frames:
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
+                            index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
+    result = pd.concat(frames).sort_index()
+    result = result.loc[~result.index.duplicated(keep="last")]
+    return result
+
+
 def supervise_open_positions_once():
-    """Manage paper stops/targets on fresh one-minute bars, independent of the slower signal scan."""
+    """Process every unprocessed completed 1m candle in order; trailing ATR is hourly."""
     global last_position_supervision_cycle
     with broker_lock:
         positions=list(broker.positions.values())
         initial_state=deepcopy(broker.export_state())
-    checked=stale=errors=closed_count=0
+    checked=stale=errors=closed_count=processed=history_gaps=0
     changed=False
-    for position in positions:
+    for snapshot in positions:
         try:
-            frame=market_data.candles(position.symbol,market_for_symbol(position.symbol),"1m",100)
-            if frame is None or len(frame)<30:
+            since = snapshot.last_processed_bar or snapshot.opened_at
+            frame = _fetch_complete_minute_history(
+                snapshot.symbol, market_for_symbol(snapshot.symbol), since
+            )
+            if frame is None or len(frame)<2:
                 errors+=1
                 continue
             as_of=completed_bar_as_of(frame)
@@ -696,75 +739,133 @@ def supervise_open_positions_once():
                 stale+=1
                 continue
             completed=frame.iloc[:-1] if len(frame)>1 else frame
-            bar=completed.iloc[-1]
-            open_price=float(bar.open)
-            high_price=float(bar.high)
-            low_price=float(bar.low)
-            price=float(bar.close)
-            if not math.isfinite(price) or price<=0:
+            opened_at=pd.Timestamp(snapshot.opened_at)
+            opened_at=opened_at.tz_localize("UTC") if opened_at.tzinfo is None else opened_at.tz_convert("UTC")
+            last_processed=(pd.Timestamp(snapshot.last_processed_bar)
+                if snapshot.last_processed_bar else opened_at)
+            last_processed=(last_processed.tz_localize("UTC") if last_processed.tzinfo is None
+                            else last_processed.tz_convert("UTC"))
+            # Fail closed if the provider cannot cover the last persisted bar.
+            oldest_bar=pd.Timestamp(completed.index[0])
+            if oldest_bar.tzinfo is None:
+                oldest_bar=oldest_bar.tz_localize("UTC")
+            missing_history = last_processed < oldest_bar-pd.Timedelta(minutes=1)
+            # Crypto trades continuously. Detect internal missing 1m bars too, not
+            # just a truncated provider window; traditional markets have session gaps.
+            if not missing_history and market_for_symbol(snapshot.symbol) == "crypto":
+                expected_start = last_processed.floor("min") + pd.Timedelta(minutes=1)
+                expected_end = pd.Timestamp(completed.index[-1])
+                expected = pd.date_range(expected_start, expected_end, freq="min")
+                actual = pd.DatetimeIndex(completed.index)
+                actual = actual.tz_localize("UTC") if actual.tz is None else actual.tz_convert("UTC")
+                missing = expected.difference(actual)
+                missing_history = len(missing) > 0
+            if missing_history:
+                history_gaps+=1
                 errors+=1
+                store.log("position_supervision_history_gap",{
+                    "symbol":snapshot.symbol,"last_processed_bar":last_processed.isoformat(),
+                    "oldest_available_bar":oldest_bar.isoformat(),
+                    "detail":"Required minute history is incomplete; position is not advanced."
+                })
                 continue
-            volatility=float(atr(completed).iloc[-1])
-            with broker_lock:
-                current=broker.positions.get(position.symbol)
-                if current is None:
-                    continue
-                # Resolve the stop/target that was active before this candle.
-                # This avoids missing intrabar touches and avoids applying a
-                # newly tightened trailing stop retroactively to the same bar.
-                bar_exit=resolve_bar_exit(current,open_price,high_price,low_price)
-                if bar_exit.get("status")=="invalid_data":
+            pending=completed.loc[(completed.index > opened_at) & (completed.index > last_processed)]
+            if pending.empty:
+                continue
+
+            # Stops/targets are still evaluated on every minute bar. Only the
+            # trailing distance uses completed hourly ATR, never noisy 1m ATR.
+            hourly_atr=None
+            hourly_atr_available_at=None
+            try:
+                hourly=market_data.candles(snapshot.symbol,market_for_symbol(snapshot.symbol),"1h",300)
+                hourly_as_of=completed_bar_as_of(hourly)
+                if not market_data_freshness(hourly_as_of,"1h")["stale"]:
+                    hourly_atr_available_at=pd.Timestamp(hourly_as_of)
+                    hourly_completed=hourly.iloc[:-1] if len(hourly)>1 else hourly
+                    candidate_atr=float(atr(hourly_completed).iloc[-1])
+                    if math.isfinite(candidate_atr) and candidate_atr>0:
+                        hourly_atr=candidate_atr
+            except Exception:
+                hourly_atr=None
+
+            for bar_time,bar in pending.iterrows():
+                open_price,high_price,low_price,price=map(
+                    float,(bar.open,bar.high,bar.low,bar.close)
+                )
+                if not all(math.isfinite(x) and x>0 for x in
+                           (open_price,high_price,low_price,price)):
                     errors+=1
                     continue
-                checked+=1
-                if bar_exit.get("status")=="exit":
-                    result=broker.close(position.symbol,bar_exit["price"],bar_exit["reason"])
-                    if result.get("closed"):
-                        closed_count+=1
-                        changed=True
-                    else:
+                with broker_lock:
+                    current=broker.positions.get(snapshot.symbol)
+                    # A reset/close/reopen may replace the broker position while
+                    # history is being fetched. Never apply an old position's
+                    # pending bars to a newly opened position with the same symbol.
+                    if current is not snapshot:
+                        break
+                    bar_exit=resolve_exit(current,open_price,high_price,low_price)
+                    if bar_exit.get("status")=="invalid_data":
                         errors+=1
-                else:
-                    previous_best=current.best_price
-                    favourable_price=high_price if current.side=="long" else low_price
-                    if math.isfinite(favourable_price) and favourable_price>0:
+                        continue
+                    checked+=1
+                    processed+=1
+                    result=None
+                    if bar_exit.get("status")=="exit":
+                        result=broker.close(snapshot.symbol,bar_exit["price"],bar_exit["reason"])
+                        if result.get("closed"):
+                            closed_count+=1
+                            changed=True
+                    else:
+                        previous_best=current.best_price
+                        favourable=high_price if current.side=="long" else low_price
                         if current.side=="long":
-                            current.best_price=max(float(current.best_price or current.entry),favourable_price)
+                            current.best_price=max(float(current.best_price or current.entry),favourable)
                         else:
-                            current.best_price=min(float(current.best_price or current.entry),favourable_price)
-                    management=assess_position(current,favourable_price,volatility)
-                    candidate=management.get("proposed_stop")
-                    if candidate is not None:
-                        tightened=broker.tighten_stop(position.symbol,candidate,price)
-                        changed=changed or bool(tightened.get("updated"))
-                    changed=changed or current.best_price!=previous_best
-                    result=broker.mark(position.symbol,price)
-                    if result and result.get("closed"):
-                        closed_count+=1
+                            current.best_price=min(float(current.best_price or current.entry),favourable)
+                        bar_time_utc=pd.Timestamp(bar_time)
+                        if bar_time_utc.tzinfo is None:
+                            bar_time_utc=bar_time_utc.tz_localize("UTC")
+                        # Do not apply a completed hourly ATR to minute bars
+                        # that occurred before that hourly value was knowable.
+                        bar_atr=(hourly_atr if hourly_atr_available_at is not None
+                                 and bar_time_utc >= hourly_atr_available_at else None)
+                        management=assess_position(current,price,bar_atr)
+                        candidate=management.get("proposed_stop")
+                        if candidate is not None:
+                            tightened=broker.tighten_stop(snapshot.symbol,candidate,price)
+                            changed=changed or bool(tightened.get("updated"))
+                        changed=changed or current.best_price!=previous_best
+                        result=broker.mark(snapshot.symbol,price)
+                        if result and result.get("closed"):
+                            closed_count+=1
+                            changed=True
+                    current_after=broker.positions.get(snapshot.symbol)
+                    if current_after is not None:
+                        current_after.last_processed_bar=pd.Timestamp(bar_time).isoformat()
                         changed=True
-            if result and result.get("closed"):
-                store.log("trade",result)
-                try:
-                    notify(f"QUANTFORGE PAPER CLOSE: {position.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
-                except Exception as exc:
-                    store.log("telegram_error",{"symbol":position.symbol,"source":"position_supervision","error":str(exc)})
+                if result and result.get("closed"):
+                    store.log("trade",result)
+                    try:
+                        notify(f"QUANTFORGE PAPER CLOSE: {snapshot.symbol} | {result['reason']} | P/L {result['pnl']:.2f}")
+                    except Exception as exc:
+                        store.log("telegram_error",{"symbol":snapshot.symbol,"source":"position_supervision","error":str(exc)})
+                    break
         except Exception as exc:
             errors+=1
-            store.log("position_supervision_error",{"symbol":position.symbol,"error":str(exc)})
-    # Persist every broker-state mutation, including adverse mark updates that
-    # do not change best_price or tighten a trailing stop.
+            store.log("position_supervision_error",{"symbol":snapshot.symbol,"error":str(exc)})
     with broker_lock:
-        changed = changed or broker.export_state() != initial_state
+        changed=changed or broker.export_state()!=initial_state
     if changed:
         persist_broker_state()
     summary={"ts":datetime.now(timezone.utc).isoformat(),"positions_seen":len(positions),
-             "checked":checked,"stale_data":stale,"errors":errors,"closed":closed_count,
-             "interval_seconds":60,"mode":"paper-only"}
+             "checked":checked,"processed_bars":processed,"stale_data":stale,
+             "errors":errors,"history_gaps":history_gaps,"closed":closed_count,"interval_seconds":60,
+             "exit_timeframe":"1m","trailing_atr_timeframe":"1h","mode":"paper-only"}
     last_position_supervision_cycle=summary
     if positions or errors or stale:
         store.log("position_supervision_cycle",summary)
     return summary
-
 
 async def position_supervision_loop():
     loop=asyncio.get_running_loop()
@@ -1560,11 +1661,137 @@ def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int
    for i,r in frame.iterrows()]}
  except Exception as exc:raise HTTPException(502,f"Market data unavailable: {exc}")
 
+def _fetch_backtest_signal_history(symbol, market, timeframe, start, end, max_bars):
+ try:
+  return market_data.candles_since(
+      symbol, market, timeframe, since=start, until=end, max_bars=max_bars
+  )
+ except Exception as exc:
+  if timeframe != "4h" or "unsupported granularity" not in str(exc).lower():
+   raise
+  hourly = market_data.candles_since(
+      symbol, market, "1h", since=start, until=end,
+      max_bars=min(50000, max_bars * 4 + 8)
+  )
+  grouped = hourly.resample("4h", label="left", closed="left")
+  frame = grouped.agg({
+      "open": "first", "high": "max", "low": "min",
+      "close": "last", "volume": "sum",
+  })
+  counts = grouped["close"].count()
+  current_bucket = pd.Timestamp(end).floor("4h")
+  complete_buckets = counts == 4
+  current_partial_bucket = (counts.index == current_bucket) & (counts >= 1)
+  frame = frame.loc[complete_buckets | current_partial_bucket].dropna(
+      subset=["open", "high", "low", "close"]
+  )
+  frame.attrs["provider"] = f"{hourly.attrs.get('provider', 'CCXT')} (1h resampled to 4h)"
+  if frame.empty:
+   raise ValueError("The hourly provider history could not form complete 4h candles.") from exc
+  return frame
+
+
+def _fetch_backtest_minute_history(symbol, market, start, end):
+ frames = []
+ cursor = pd.Timestamp(start)
+ end = pd.Timestamp(end)
+ for _ in range(100):
+  frame = market_data.candles_since(
+      symbol, market, "1m", since=cursor, until=end, max_bars=50000
+  )
+  if frame is None or frame.empty:
+   break
+  frames.append(frame)
+  next_cursor = pd.Timestamp(frame.index[-1]) + pd.Timedelta(minutes=1)
+  if next_cursor <= cursor or next_cursor > end:
+   break
+  cursor = next_cursor
+  if len(frame) < 50000:
+   break
+ if not frames:
+  raise ValueError("The provider returned no one-minute execution history.")
+ minute_frame = pd.concat(frames).sort_index()
+ minute_frame = minute_frame.loc[~minute_frame.index.duplicated(keep="last")]
+ if minute_frame.index[0] > pd.Timestamp(start) + pd.Timedelta(minutes=1):
+  raise ValueError("One-minute history does not cover the required ATR warm-up.")
+ if minute_frame.index[-1] < end - pd.Timedelta(minutes=1):
+  raise ValueError("One-minute history does not cover the final signal interval.")
+ return minute_frame
+
+
+def _run_api_backtest(req):
+ if req.market == "crypto" and req.timeframe in {"1h", "4h", "1d"}:
+  duration = {"1h": pd.Timedelta(hours=1),
+              "4h": pd.Timedelta(hours=4),
+              "1d": pd.Timedelta(days=1)}[req.timeframe]
+  now = pd.Timestamp.now(tz="UTC").floor("min") - pd.Timedelta(minutes=1)
+  bar_limit = max(req.limit, 63)
+  window = min(duration * bar_limit, pd.Timedelta(days=180))
+  signal_start = (now - window).floor(duration)
+  signal_frame = _fetch_backtest_signal_history(
+      req.symbol, req.market, req.timeframe,
+      signal_start, now, bar_limit
+  )
+  completed_boundary = now.floor(duration)
+  # Keep the current forming signal candle as the final interval marker.
+  # Strategy functions intentionally drop that last row when generating signals.
+  signal_frame = signal_frame.loc[signal_frame.index <= completed_boundary]
+  if len(signal_frame) < 63:
+   raise ValueError("At least 63 signal candles including the forming interval marker are required.")
+  if pd.Timestamp(signal_frame.index[-1]) != completed_boundary:
+   raise ValueError("Provider did not return the current forming signal candle; refusing a one-bar-late replay.")
+  first_eval = pd.Timestamp(signal_frame.index[61])
+  # ATR validation requires 60 completed hourly bars before the first
+  # execution interval, including for short requested signal-history windows.
+  minute_start = max(first_eval - pd.Timedelta(hours=60),
+                     pd.Timestamp(signal_frame.index[0]))
+  # Replay the current interval only through the latest completed 1m candle.
+  minute_frame = _fetch_backtest_minute_history(
+      req.symbol, req.market, minute_start, now
+  )
+  result = run_intrabar_backtest(
+      signal_frame, minute_frame, req.timeframe,
+      initial_balance=settings.initial_balance,
+      fee_rate=settings.fee_rate,
+      spread_bps=settings.spread_bps,
+      slippage_bps=settings.slippage_bps,
+      risk_fraction=settings.risk_per_trade,
+      max_exposure=settings.max_exposure,
+      max_daily_loss=settings.max_daily_loss,
+      max_drawdown=settings.max_drawdown,
+      symbol=req.symbol, market=req.market,
+  )
+  result["market"] = req.market
+  result["intrabar_replay"] = True
+  result["execution_timeframe"] = "1m"
+  result["trailing_atr_timeframe"] = "1h"
+  result["data_provider"] = minute_frame.attrs.get("provider", "CCXT")
+  return result
+
+ frame = market_data.candles(req.symbol, req.market, req.timeframe, req.limit)
+ result = run_backtest(
+     frame, settings.initial_balance, settings.fee_rate,
+     settings.spread_bps, settings.slippage_bps,
+     settings.risk_per_trade,
+     max_exposure=settings.max_exposure,
+     max_daily_loss=settings.max_daily_loss,
+     max_drawdown=settings.max_drawdown,
+     symbol=req.symbol,
+ )
+ result["market"] = req.market
+ result["intrabar_replay"] = False
+ result["execution_timeframe"] = req.timeframe
+ result["warning"] = (
+     str(result.get("warning", "")) +
+     " This provider/timeframe path uses signal-timeframe OHLCV; it does not claim 1m intrabar replay."
+ ).strip()
+ return result
+
+
 @app.post("/api/backtest")
 def backtest(req:BacktestRequest):
  try:
-  frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
-  result=run_backtest(frame,settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,settings.risk_per_trade)
+  result=_run_api_backtest(req)
   store.log("backtest",{"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe,"result":result})
   return result
  except Exception as exc:raise HTTPException(502,f"Backtest could not run: {exc}")
@@ -1625,7 +1852,11 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
      continue
    portfolio_budget=dynamic_risk_budget(fresh_budget_frames,symbol,open_positions_snapshot)
    try:
-    base_risk_multiplier=float(analysis.get("risk_multiplier",1.0))
+    # AgentPipeline already combines specialist throttle and its local budget.
+    # Rebuild from the raw throttle here so the cross-market budget is applied once.
+    base_risk_multiplier=float(
+        analysis.get("specialists",{}).get("risk_throttle",{}).get("risk_multiplier",0.0)
+    )
    except (TypeError,ValueError,OverflowError):
     base_risk_multiplier=0.0
    if not math.isfinite(base_risk_multiplier) or base_risk_multiplier<=0:
@@ -1680,31 +1911,57 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
        "max_age_seconds":freshness["max_age_seconds"],
        "data_provider":frame.attrs.get("provider","unknown"),"closed_position":None}
    gate=item.get("specialist_gate",{"allowed":True,"reasons":[]})
+   signal_key=None
+   entry_guard={"allowed":False,"reason":"No signal selected."}
+   if selected:
+    signal_key="|".join((symbol,timeframe,data_as_of.isoformat(),
+                         str(selected.get("strategy","")),str(selected.get("side",""))))
+    try:
+     quote_frame=market_data.candles(symbol,market,"1m",100)
+     quote_as_of=completed_bar_as_of(quote_frame)
+     quote_freshness=market_data_freshness(quote_as_of,"1m")
+     if quote_freshness["stale"]:
+      raise ValueError("Current one-minute quote is stale.")
+     quote_completed=quote_frame.iloc[:-1] if len(quote_frame)>1 else quote_frame
+     current_price=float(quote_completed.close.iloc[-1])
+     reference_price=float(selected["price"])
+     signal_atr=float(atr(frame.iloc[:-1]).iloc[-1])
+     if not all(math.isfinite(x) and x>0 for x in
+                (current_price,reference_price,signal_atr)):
+      raise ValueError("Signal or execution quote is invalid.")
+     deviation=abs(current_price-reference_price)
+     if deviation>0.5*signal_atr:
+      raise ValueError("Price moved more than 0.5 signal-timeframe ATR; candidate expired.")
+     adjusted_signal,adjustment_error=rebase_signal(
+         Signal(**selected),current_price,signal_atr,max_distance_atr=0.5)
+     if adjustment_error:
+      raise ValueError(adjustment_error)
+     selected=adjusted_signal.__dict__
+     entry_guard={"allowed":True,"price":current_price,
+                  "price_source":"fresh_completed_1m_close",
+                  "signal_reference":reference_price,"deviation_atr":round(deviation/signal_atr,4),
+                  "signal_key":signal_key}
+    except Exception as quote_error:
+     entry_guard={"allowed":False,"reason":str(quote_error)}
+   item["entry_guard"]=entry_guard
+   closed=None
+   # Open-position marks, stops and targets are exclusively managed by the
+   # minute supervisor. The slower signal timeframe must never close a trade.
    with broker_lock:
-    current_position=broker.positions.get(symbol)
-    if current_position and analysis.get("specialists",{}).get("position_supervisor",{}).get("automatic_close"):
-     closed=broker.close(symbol,float(frame.close.iloc[-2]),"supervisor_exit")
-     supervisor_closed=bool(closed and closed.get("closed"))
-    elif current_position and len(frame)>60:
-     completed=frame.iloc[:-1]
-     current=float(completed.close.iloc[-1]);vol=float(atr(completed).iloc[-1])
-     if vol>0 and ((current_position.side=="long" and current-current_position.entry>=2*vol) or
-                   (current_position.side=="short" and current_position.entry-current>=2*vol)):
-      candidate=current-2*vol if current_position.side=="long" else current+2*vol
-      broker.tighten_stop(symbol,candidate,current)
-     closed=broker.mark(symbol,float(frame.close.iloc[-2]))
     if selected:
-     if supervisor_closed:
-      item["paper_execution"]={"opened":False,"reason":"Position supervisor closed the prior position; one-scan cooldown applied."}
-     elif not gate.get("allowed",True):
+     if not gate.get("allowed",True):
       item["paper_execution"]={"opened":False,"reason":"; ".join(gate.get("reasons",[]))}
+     elif not entry_guard.get("allowed"):
+      item["paper_execution"]={"opened":False,"reason":entry_guard.get("reason","Execution quote validation failed.")}
      elif not cloud_persistence_allows_entries(cloud_store):
       item["paper_execution"]={"opened":False,"reason":"Supabase persistence degraded; new paper entries are blocked until cloud persistence recovers."}
      elif not broker.paused and not broker.lock_reason:
-      item["paper_execution"]=broker.open(Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0))
+      item["paper_execution"]=broker.open(
+          Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0),
+          signal_key=signal_key)
      else:
       item["paper_execution"]={"opened":False,"reason":broker.lock_reason or "Trading paused."}
-   item["closed_position"]=closed
+   item["closed_position"]=None
    if selected:
     store.log("signal",item)
     store.log("paper_order",{"symbol":symbol,"result":item["paper_execution"]})
@@ -1743,27 +2000,93 @@ def resume():
  store.log("control",{"paused":False});persist_broker_state()
  return {"paused":False}
 
+@app.post("/api/risk/unlock-drawdown")
+def unlock_drawdown(acknowledge: bool = Query(default=False)):
+    """Explicit, authenticated drawdown-lock release after a flat-account recovery."""
+    if not acknowledge:
+        raise HTTPException(400, "Set acknowledge=true to explicitly confirm drawdown-lock review.")
+    if not scan_lock.acquire(blocking=False):
+        raise HTTPException(409, "A market scan is active; retry the risk-lock release after it finishes.")
+    try:
+        with broker_lock:
+            previous_state = broker.export_state()
+            result = broker.release_drawdown_lock(acknowledged=True)
+            if not result.get("released"):
+                raise HTTPException(409, result.get("reason", "Drawdown lock cannot be released."))
+            if not persist_broker_state():
+                broker.restore_state(previous_state)
+                raise HTTPException(503, "Risk-lock release was not persisted; the drawdown lock remains active.")
+        store.log("risk_lock_release", result)
+        return result
+    finally:
+        scan_lock.release()
+
+@app.post("/api/paper/archive-reset")
+def archive_reset_paper_account(acknowledge: bool = Query(default=False)):
+    """Archive and verify the current account in Supabase before resetting Paper Trading."""
+    global broker
+    if not acknowledge:
+        raise HTTPException(400, "Set acknowledge=true to confirm archive and Paper account reset.")
+    if not cloud_store.enabled:
+        raise HTTPException(503, "Supabase is required; current Paper account was not changed.")
+    if not scan_lock.acquire(blocking=False):
+        raise HTTPException(409, "A market scan is active; retry the archive/reset after it finishes.")
+    try:
+        with broker_lock:
+            previous_broker = broker
+            previous_state = deepcopy(previous_broker.export_state())
+            try:
+                archive = cloud_store.archive_paper_account(previous_state)
+            except Exception as exc:
+                raise HTTPException(503, f"Archive verification failed; Paper account was not reset: {exc}")
+            fresh_broker = PaperBroker(settings.initial_balance, settings.fee_rate,
+                settings.spread_bps, settings.slippage_bps, settings.risk_per_trade,
+                settings.max_exposure, settings.max_daily_loss, settings.max_drawdown)
+            broker = fresh_broker
+            try:
+                if not persist_broker_state():
+                    raise RuntimeError("New Paper account state could not be saved to Supabase.")
+                persisted = cloud_store.load_state()
+                if persisted != fresh_broker.export_state():
+                    raise RuntimeError("New Paper account state failed read-after-write verification.")
+            except Exception as exc:
+                broker = previous_broker
+                try:
+                    previous_broker.restore_state(previous_state)
+                    if not persist_broker_state():
+                        previous_broker.paused = True
+                        previous_broker.lock_reason = "Archive/reset rollback persistence failed; entries blocked."
+                except Exception:
+                    previous_broker.paused = True
+                    previous_broker.lock_reason = "Archive/reset rollback failed; entries blocked."
+                raise HTTPException(503, f"Reset was rolled back; previous account retained. {exc}")
+            store.log("paper_account_reset", {
+                "archive_id": archive["archive_id"], "archive_verified": True,
+                "previous_closed_trades": len(previous_state.get("trades", [])),
+                "previous_open_positions": len(previous_state.get("positions", [])),
+                "new_initial_balance": settings.initial_balance, "mode": "paper-only",
+            })
+            return {"reset": True, "mode": "paper-only", "archive": archive,
+                    "new_account": {"initial_balance": fresh_broker.initial_balance,
+                                    "equity": fresh_broker.state()["equity"],
+                                    "open_positions": 0, "closed_trades": 0}}
+    finally:
+        scan_lock.release()
 @app.post("/api/close/{symbol:path}")
-def close(symbol:str,price:float):
- with broker_lock: result=broker.close(symbol,price)
- if result.get("closed"):
-  store.log("trade",result)
-  persist_broker_state()
-  try:notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
-  except Exception as exc:store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
- return result
+def close(symbol:str):
+ """Compatibility alias: never accept a client-supplied execution price."""
+ return close_current(symbol)
 
 @app.post("/api/close-current/{symbol:path}")
 def close_current(symbol:str):
-    """Manually close a paper position at a fresh quote, or its last saved mark."""
+    """Manually close a paper position only at a fresh completed one-minute quote."""
     with broker_lock:
-        if symbol not in broker.positions:
+        position_snapshot=broker.positions.get(symbol)
+        if position_snapshot is None:
             raise HTTPException(404,"No open paper position for this symbol.")
-        last_mark=broker.marks.get(symbol)
 
     price=None
-    price_source="last_known_mark"
-    warning=None
+    price_source="fresh_1m_close"
     try:
         frame=market_data.candles(symbol,market_for_symbol(symbol),"1m",100)
         if frame is not None and len(frame)>=30:
@@ -1776,21 +2099,15 @@ def close_current(symbol:str):
                     price=candidate
                     price_source="fresh_1m_close"
     except Exception:
-        # A manual paper close remains possible if the provider is unavailable,
-        # but the UI must disclose that it used the last stored mark.
+        # Fail closed rather than inventing or accepting a caller-provided price.
         pass
 
     if price is None:
-        try:
-            last_mark=float(last_mark)
-        except (TypeError,ValueError,OverflowError):
-            last_mark=None
-        if last_mark is None or not math.isfinite(last_mark) or last_mark<=0:
-            raise HTTPException(503,"No fresh quote or valid saved mark is available; position left unchanged.")
-        price=last_mark
-        warning="Fresh market data unavailable; closed at the last saved paper mark."
+        raise HTTPException(503,"No fresh market quote is available; manual close was not executed.")
 
     with broker_lock:
+        if broker.positions.get(symbol) is not position_snapshot:
+            raise HTTPException(409,"Paper position changed while fetching the quote; retry the manual close.")
         result=broker.close(symbol,price,"manual")
     if result.get("closed"):
         store.log("trade",result)
@@ -1799,5 +2116,5 @@ def close_current(symbol:str):
             notify(f"QUANTFORGE PAPER CLOSE: {symbol} | P/L {result['pnl']:.2f}")
         except Exception as exc:
             store.log("telegram_error",{"symbol":symbol,"error":str(exc)})
-        return {**result,"price_source":price_source,"warning":warning}
+        return {**result,"price_source":price_source}
     return result

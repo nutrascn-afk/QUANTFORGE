@@ -2,7 +2,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timezone, date
 import math
 
-from .risk import size_position
+from .engine import calculate_position_size
 
 
 @dataclass
@@ -20,6 +20,7 @@ class Position:
     initial_stop: float | None = None
     best_price: float | None = None
     initial_stop_estimated: bool = False
+    last_processed_bar: str | None = None
 
     def __post_init__(self):
         # Old snapshots stored only the current stop, which may already trail
@@ -60,6 +61,7 @@ class PaperBroker:
         self.positions = {}
         self.trades = []
         self.marks = {}
+        self.consumed_signal_keys = []
         self.peak_equity = float(balance)
         self.day = datetime.now(timezone.utc).date()
         self.day_start_equity = float(balance)
@@ -78,7 +80,9 @@ class PaperBroker:
         return {
             "version": 1, "initial_balance": self.initial_balance, "cash": self.cash,
             "positions": [asdict(p) for p in self.positions.values()],
-            "trades": self.trades, "marks": self.marks, "peak_equity": self.peak_equity,
+            "trades": self.trades, "marks": self.marks,
+            "consumed_signal_keys": self.consumed_signal_keys[-5000:],
+            "peak_equity": self.peak_equity,
             "day": self.day.isoformat(), "day_start_equity": self.day_start_equity,
             "paused": self.paused, "lock_reason": self.lock_reason,
         }
@@ -130,6 +134,9 @@ class PaperBroker:
         self.positions = positions
         self.trades = list(state.get("trades", []))
         self.marks = marks
+        self.consumed_signal_keys = list(dict.fromkeys(
+            str(key) for key in state.get("consumed_signal_keys", []) if key
+        ))[-5000:]
         self.peak_equity = float(state.get("peak_equity", initial))
         self.day = date.fromisoformat(state.get("day", datetime.now(timezone.utc).date().isoformat()))
         self.day_start_equity = float(state.get("day_start_equity", initial))
@@ -220,7 +227,7 @@ class PaperBroker:
             "risk": self.risk_status(),
         }
 
-    def open(self, signal, risk_scale=1.0):
+    def open(self, signal, risk_scale=1.0, signal_key=None):
         self._check_limits()
         try:
             risk_scale = float(risk_scale)
@@ -245,6 +252,8 @@ class PaperBroker:
             return {"opened": False, "reason": "Long signal requires stop < entry < target."}
         if side == "short" and not target < px < stop:
             return {"opened": False, "reason": "Short signal requires target < entry < stop."}
+        if signal_key and str(signal_key) in self.consumed_signal_keys:
+            return {"opened": False, "reason": "Signal already consumed for this completed candle."}
         if symbol in self.positions:
             return {"opened": False, "reason": "Position already open for this symbol."}
         equity = self._equity()
@@ -258,7 +267,7 @@ class PaperBroker:
             self.paused = True
             self.lock_reason = "Invalid portfolio exposure; emergency risk lock."
             return {"opened": False, "reason": self.lock_reason}
-        decision = size_position(equity, px, stop, self.risk_fraction * risk_scale,
+        decision = calculate_position_size(equity, px, stop, self.risk_fraction * risk_scale,
                                  self.max_exposure, current_exposure)
         if not decision.allowed:
             return {"opened": False, "reason": decision.reason}
@@ -276,6 +285,9 @@ class PaperBroker:
             initial_stop=stop, best_price=px, initial_stop_estimated=False
         )
         self.marks[symbol] = px
+        if signal_key:
+            self.consumed_signal_keys.append(str(signal_key))
+            self.consumed_signal_keys = self.consumed_signal_keys[-5000:]
         return {"opened": True, "quantity": quantity, "execution_price": px,
                 "risk": decision.risk_amount, "risk_scale": risk_scale,
                 "risk_pct_equity": decision.risk_amount / equity,
@@ -338,6 +350,40 @@ class PaperBroker:
         self.trades.append(trade)
         self._check_limits()
         return {"closed": True, **trade}
+
+    def release_drawdown_lock(self, acknowledged=False):
+        """Explicitly release a latched drawdown lock only after a safe recovery.
+
+        This is deliberately not automatic. The operator must acknowledge the
+        release, all positions must be flat, equity must recover below 80% of
+        the configured drawdown threshold, and the daily-loss limit must not
+        currently be breached. Risk limits and the historical equity peak are
+        never reset by this operation.
+        """
+        if not acknowledged:
+            return {"released": False, "reason": "Explicit operator acknowledgement is required."}
+        # Refresh the UTC-day baseline and re-evaluate hard limits before
+        # considering a release; a same-day daily-loss lock cannot be bypassed.
+        self._check_limits()
+        if self.lock_reason != "Maximum drawdown reached.":
+            return {"released": False, "reason": "No recoverable drawdown lock is active."}
+        if self.positions:
+            return {"released": False, "reason": "Close all paper positions before reviewing drawdown recovery."}
+        equity = self._equity()
+        if not math.isfinite(equity) or equity <= 0:
+            return {"released": False, "reason": "Portfolio equity is invalid; emergency lock remains active."}
+        drawdown = (self.peak_equity - equity) / max(self.peak_equity, 1.0)
+        daily_loss = (self.day_start_equity - equity) / max(self.day_start_equity, 1.0)
+        if drawdown >= self.max_drawdown * 0.80:
+            return {"released": False, "reason": "Equity has not recovered below 80% of the configured drawdown limit.",
+                    "drawdown_pct": round(max(0.0, drawdown), 4)}
+        if daily_loss >= self.max_daily_loss:
+            return {"released": False, "reason": "Daily loss lock must clear at the next UTC day before drawdown release.",
+                    "daily_loss_pct": round(max(0.0, daily_loss), 4)}
+        self.lock_reason = None
+        return {"released": True, "reason": "Drawdown lock explicitly released after verified recovery.",
+                "equity": round(equity, 2), "drawdown_pct": round(max(0.0, drawdown), 4),
+                "risk_limits_unchanged": True}
 
     def _check_limits(self):
         today = datetime.now(timezone.utc).date()
