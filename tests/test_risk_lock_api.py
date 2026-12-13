@@ -59,3 +59,16 @@ def test_drawdown_unlock_succeeds_only_after_persisted_recovery(monkeypatch):
     assert response.status_code == 200
     assert response.json()["released"] is True
     assert broker.lock_reason is None
+
+
+def test_drawdown_unlock_refuses_to_race_an_active_scan(monkeypatch):
+    import backend.main as main
+    broker = recovered_drawdown_broker()
+    monkeypatch.setattr(main, "broker", broker)
+    assert main.scan_lock.acquire(blocking=False)
+    try:
+        response = request("/api/risk/unlock-drawdown", acknowledge=True)
+    finally:
+        main.scan_lock.release()
+    assert response.status_code == 409
+    assert broker.lock_reason == "Maximum drawdown reached."
