@@ -195,7 +195,19 @@ def run(args):
         })
 
     completed = [item for item in reports if item.get("status") == "complete"]
-    validated = [item for item in completed if item.get("validation") == "positive_out_of_sample"]
+    # Compare timeframe winners using training scores only. The holdout remains
+    # sealed until the global training winner has been frozen.
+    global_winner = max(completed, key=lambda item: item["training_score"]) if completed else None
+    global_validation = (global_winner.get("validation") if global_winner else None)
+    global_selection = ({
+        "timeframe": global_winner["timeframe"],
+        "configuration": global_winner["selected_on_training_only"],
+        "training_score": global_winner["training_score"],
+        "validation": global_validation,
+        "training_metrics": global_winner["training_metrics"],
+        "untouched_out_of_sample_metrics": global_winner["out_of_sample_metrics"],
+        "selection_basis": "Training score only. Out-of-sample metrics were not used to select the winner.",
+    } if global_winner else None)
     report = {
         "created_at": datetime.now(timezone.utc).isoformat(),
         "mode": "read-only research; paper-only; no orders or account access",
@@ -213,10 +225,12 @@ def run(args):
             "max_daily_loss": 0.03, "max_drawdown": 0.10,
         },
         "timeframe_results": reports,
+        "global_selection": global_selection,
         "overall_conclusion": (
-            "At least one training-selected configuration was positive on the untouched holdout."
-            if validated else
-            "No configuration has sufficient positive out-of-sample evidence to recommend. Keep the existing strategy and risk limits unchanged."
+            f"The global training-only winner is {global_selection['timeframe']} / "
+            f"{global_selection['configuration']} and passed the predeclared holdout checks."
+            if global_validation == "positive_out_of_sample" else
+            "No global training-selected configuration passed the predeclared out-of-sample checks. Keep the existing strategy and risk limits unchanged."
         ),
         "promotion": "None. Research does not alter live/Paper routing or risk limits.",
     }
