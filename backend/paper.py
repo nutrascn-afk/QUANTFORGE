@@ -362,6 +362,9 @@ class PaperBroker:
         """
         if not acknowledged:
             return {"released": False, "reason": "Explicit operator acknowledgement is required."}
+        # Refresh the UTC-day baseline and re-evaluate hard limits before
+        # considering a release; a same-day daily-loss lock cannot be bypassed.
+        self._check_limits()
         if self.lock_reason != "Maximum drawdown reached.":
             return {"released": False, "reason": "No recoverable drawdown lock is active."}
         if self.positions:
