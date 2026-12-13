@@ -77,14 +77,19 @@ def _fetch_history_pages(market_data, symbol, timeframe, start, end, max_bars=50
     return result
 
 
-def _resample_hourly_to_4h(hourly):
+def _resample_hourly_to_4h(hourly, end):
     grouped = hourly.resample("4h", label="left", closed="left")
     result = grouped.agg({
         "open": "first", "high": "max", "low": "min",
         "close": "last", "volume": "sum",
     })
     counts = grouped["close"].count()
-    result = result.loc[counts == 4].dropna(subset=["open", "high", "low", "close"])
+    current_bucket = pd.Timestamp(end).floor("4h")
+    complete_buckets = counts == 4
+    current_partial_bucket = (counts.index == current_bucket) & (counts >= 1)
+    result = result.loc[complete_buckets | current_partial_bucket].dropna(
+        subset=["open", "high", "low", "close"]
+    )
     result.attrs["provider"] = f"{hourly.attrs.get('provider', 'CCXT')} (1h resampled to 4h)"
     return result
 
@@ -96,7 +101,7 @@ def fetch_history(market_data, symbol, timeframe, start, end, max_bars=50000):
         if timeframe != "4h" or "unsupported granularity" not in str(exc).lower():
             raise
         hourly = _fetch_history_pages(market_data, symbol, "1h", start, end, max_bars)
-        resampled = _resample_hourly_to_4h(hourly)
+        resampled = _resample_hourly_to_4h(hourly, end)
         if resampled.empty:
             raise RuntimeError("Hourly provider data could not form any complete 4h candles.") from exc
         return resampled
@@ -153,29 +158,37 @@ def run(args):
     reports = []
     for timeframe, duration in TIMEFRAMES.items():
         signal = fetch_history(market_data, args.symbol, timeframe, start, end)
-        # Exclude the currently-forming higher-timeframe candle.
+        # Keep the current forming higher-timeframe candle as an execution
+        # interval marker. Strategy functions drop that final row when creating
+        # signals, while the 1m tape supervises the interval up to the latest minute.
         completed_boundary = end.floor(duration)
-        signal = signal.loc[signal.index < completed_boundary]
+        signal = signal.loc[signal.index <= completed_boundary]
         signal = signal.loc[signal.index >= minute.index[0]]
-        if len(signal) < 90:
+        if signal.empty or pd.Timestamp(signal.index[-1]) != completed_boundary:
+            raise RuntimeError(
+                f"{timeframe} provider did not return the current forming candle required for synchronized 1m replay."
+            )
+        completed_bars = len(signal) - 1
+        if completed_bars < 90:
             reports.append({
                 "timeframe": timeframe, "status": "insufficient_history",
-                "signal_bars": len(signal), "required_minimum": 90,
+                "signal_bars": completed_bars, "required_minimum": 90,
                 "note": "No strategy selected; the sample is too short for a meaningful chronological split.",
             })
             continue
 
-        split = int(len(signal) * 0.70)
-        if split < 63 or len(signal) - split < 30:
+        split = int(completed_bars * 0.70)
+        holdout_bars = completed_bars - split
+        if split < 63 or holdout_bars < 30:
             reports.append({
                 "timeframe": timeframe, "status": "insufficient_train_or_holdout",
-                "signal_bars": len(signal), "training_bars": split,
-                "holdout_bars": len(signal) - split,
+                "signal_bars": completed_bars, "training_bars": split,
+                "holdout_bars": holdout_bars,
             })
             continue
 
         train_signal = signal.iloc[:split]
-        train_end = pd.Timestamp(train_signal.index[-1]) + duration
+        train_end = pd.Timestamp(signal.index[split])
         train_minute = minute.loc[minute.index < train_end]
         configurations = []
         for filter_name, allowed in STRATEGY_FILTERS.items():
@@ -204,8 +217,8 @@ def run(args):
         if not eligible:
             reports.append({
                 "timeframe": timeframe, "status": "no_training_candidate",
-                "signal_bars": len(signal), "training_bars": split,
-                "holdout_bars": len(signal) - split,
+                "signal_bars": completed_bars, "training_bars": split,
+                "holdout_bars": holdout_bars,
                 "configurations": configurations,
                 "note": "No configuration produced at least 10 trades with a finite profit factor in training.",
             })
@@ -230,8 +243,8 @@ def run(args):
         )
         reports.append({
             "timeframe": timeframe, "status": "complete",
-            "signal_bars": len(signal), "training_bars": split,
-            "holdout_bars": len(signal) - split,
+            "signal_bars": completed_bars, "training_bars": split,
+            "holdout_bars": holdout_bars,
             "selected_on_training_only": selected["id"],
             "training_score": selected["training_score"],
             "training_metrics": selected["training"],
