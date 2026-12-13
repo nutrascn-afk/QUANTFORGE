@@ -1611,7 +1611,7 @@ def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int
 def backtest(req:BacktestRequest):
  try:
   frame=market_data.candles(req.symbol,req.market,req.timeframe,req.limit)
-  result=run_backtest(frame,settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,settings.risk_per_trade)
+  result=run_backtest(frame,settings.initial_balance,settings.fee_rate,settings.spread_bps,settings.slippage_bps,settings.risk_per_trade,symbol=req.symbol)
   store.log("backtest",{"symbol":req.symbol,"market":req.market,"timeframe":req.timeframe,"result":result})
   return result
  except Exception as exc:raise HTTPException(502,f"Backtest could not run: {exc}")
