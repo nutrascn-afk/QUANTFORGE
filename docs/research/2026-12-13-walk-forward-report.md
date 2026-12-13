@@ -1,6 +1,6 @@
 # QUANTFORGE — Corrected historical walk-forward research
 
-<badge>Correction validated</badge>
+**Status: Corrected and validated**
 
 **Run:** GitHub Actions `49141064635`  
 **Artifact:** `quantforge-strategy-research` (artifact ID `16687887354`)  
@@ -35,7 +35,7 @@ The global training-only winner was 1h / `momentum|long_only|trailing`, with a t
 
 ## Decision
 
-<badge color="warning">No strategy promotion</badge>
+**Decision: No strategy promotion**
 
 **No configuration passed the predeclared out-of-sample checks. Do not change the active strategy, enable a research candidate, or increase risk.** Keep the current Paper strategy and production risk limits unchanged.
 
