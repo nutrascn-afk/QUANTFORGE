@@ -151,6 +151,10 @@ def _run_job(job_id, initial_balance):
     benchmark = pd.concat(benchmark_frames, axis=1).sum(axis=1) + cash_for_unavailable
     # Retain monthly points for a compact response and graph.
     monthly = equity.resample("ME").last().dropna()
+    # Include the latest partial month so the report ends on the requested as-of date.
+    if len(equity) and (monthly.empty or monthly.index[-1] != equity.index[-1]):
+        monthly.loc[equity.index[-1]] = equity.iloc[-1]
+        monthly = monthly.sort_index()
     benchmark_monthly = benchmark.reindex(monthly.index, method="ffill")
     returns = monthly.pct_change().dropna()
     peak = monthly.cummax()
