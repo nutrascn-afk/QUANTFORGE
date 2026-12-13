@@ -6,6 +6,7 @@ from backend.strategy import Signal
 
 
 def market_frame(end, price=106.0):
+    end = pd.Timestamp(end).floor("min")
     index = pd.date_range(end=end, periods=100, freq="min", tz="UTC")
     close = pd.Series(np.linspace(100.0, price, len(index)), index=index)
     return pd.DataFrame({
