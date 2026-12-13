@@ -1624,6 +1624,31 @@ def market(symbol:str="BTC/USD",market:str="crypto",timeframe:str="1h",limit:int
    for i,r in frame.iterrows()]}
  except Exception as exc:raise HTTPException(502,f"Market data unavailable: {exc}")
 
+def _fetch_backtest_signal_history(symbol, market, timeframe, start, end, max_bars):
+ try:
+  return market_data.candles_since(
+      symbol, market, timeframe, since=start, until=end, max_bars=max_bars
+  )
+ except Exception as exc:
+  if timeframe != "4h" or "unsupported granularity" not in str(exc).lower():
+   raise
+  hourly = market_data.candles_since(
+      symbol, market, "1h", since=start, until=end,
+      max_bars=min(50000, max_bars * 4 + 8)
+  )
+  grouped = hourly.resample("4h", label="left", closed="left")
+  frame = grouped.agg({
+      "open": "first", "high": "max", "low": "min",
+      "close": "last", "volume": "sum",
+  })
+  counts = grouped["close"].count()
+  frame = frame.loc[counts == 4].dropna(subset=["open", "high", "low", "close"])
+  frame.attrs["provider"] = f"{hourly.attrs.get('provider', 'CCXT')} (1h resampled to 4h)"
+  if frame.empty:
+   raise ValueError("The hourly provider history could not form complete 4h candles.") from exc
+  return frame
+
+
 def _fetch_backtest_minute_history(symbol, market, start, end):
  frames = []
  cursor = pd.Timestamp(start)
@@ -1661,9 +1686,9 @@ def _run_api_backtest(req):
   bar_limit = max(req.limit, 63)
   window = min(duration * bar_limit, pd.Timedelta(days=180))
   signal_start = (now - window).floor(duration)
-  signal_frame = market_data.candles_since(
+  signal_frame = _fetch_backtest_signal_history(
       req.symbol, req.market, req.timeframe,
-      since=signal_start, until=now, max_bars=bar_limit
+      signal_start, now, bar_limit
   )
   completed_boundary = now.floor(duration)
   signal_frame = signal_frame.loc[signal_frame.index < completed_boundary]
