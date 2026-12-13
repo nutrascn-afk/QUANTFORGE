@@ -29,7 +29,7 @@ from .ai_intelligence import (build_decision_intelligence,evaluate_committee_his
     record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
 from .engine import rebase_signal, resolve_exit
-from .backtest import run_backtest
+from .backtest import run_backtest, run_intrabar_backtest
 from .news import headlines
 from .ai import advise,daily_review
 from .optimizer import propose_experiments,evaluate_experiments
