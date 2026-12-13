@@ -1830,11 +1830,11 @@ def unlock_drawdown(acknowledge: bool = Query(default=False)):
         result = broker.release_drawdown_lock(acknowledged=True)
         if not result.get("released"):
             raise HTTPException(409, result.get("reason", "Drawdown lock cannot be released."))
-    store.log("risk_lock_release", result)
     if not persist_broker_state():
         with broker_lock:
             broker.restore_state(previous_state)
         raise HTTPException(503, "Risk-lock release was not persisted; the drawdown lock remains active.")
+    store.log("risk_lock_release", result)
     return result
 
 @app.post("/api/close/{symbol:path}")
