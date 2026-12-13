@@ -1820,6 +1820,23 @@ def resume():
  store.log("control",{"paused":False});persist_broker_state()
  return {"paused":False}
 
+@app.post("/api/risk/unlock-drawdown")
+def unlock_drawdown(acknowledge: bool = Query(default=False)):
+    """Explicit, authenticated drawdown-lock release after a flat-account recovery."""
+    if not acknowledge:
+        raise HTTPException(400, "Set acknowledge=true to explicitly confirm drawdown-lock review.")
+    with broker_lock:
+        previous_state = broker.export_state()
+        result = broker.release_drawdown_lock(acknowledged=True)
+        if not result.get("released"):
+            raise HTTPException(409, result.get("reason", "Drawdown lock cannot be released."))
+    store.log("risk_lock_release", result)
+    if not persist_broker_state():
+        with broker_lock:
+            broker.restore_state(previous_state)
+        raise HTTPException(503, "Risk-lock release was not persisted; the drawdown lock remains active.")
+    return result
+
 @app.post("/api/close/{symbol:path}")
 def close(symbol:str):
  """Compatibility alias: never accept a client-supplied execution price."""
