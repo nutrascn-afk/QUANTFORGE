@@ -33,7 +33,7 @@ jobs:
           for attempt in 1 2 3; do
             if response=$(curl --fail --silent --show-error --max-time 25 "$HEALTH_URL"); then
               echo "$response"
-              if echo "$response" | jq -e '.status == "ok" and .mode == "paper-only" and .live_trading == false and .autorun == true and .persistence_enabled == true and .persistence_healthy == true and .daily_ai_review_enabled == true' >/dev/null; then
+              if echo "$response" | jq -e '.status == "ok" and .mode == "paper-only" and .live_trading == false and .autorun == true and .persistence_enabled == true and .persistence_healthy == true and .daily_ai_review_enabled == true and .scan_health != "stale" and .memory_pressure != "critical"' >/dev/null; then
                 exit 0
               fi
               echo "Health endpoint responded, but paper-only or autorun assertions failed."
