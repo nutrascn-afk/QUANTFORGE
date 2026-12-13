@@ -31,7 +31,7 @@ def test_training_objective_is_return_minus_drawdown_penalty():
     }
     assert training_score(metrics) == 2.0
 
-def test_research_resamples_only_complete_4h_candles_from_hourly_history():
+def test_research_resamples_complete_4h_and_preserves_current_partial_marker():
     start = pd.Timestamp("2026-01-01T00:00:00Z")
     index = pd.date_range(start, periods=9, freq="1h")
     hourly = pd.DataFrame({
@@ -51,5 +51,6 @@ def test_research_resamples_only_complete_4h_candles_from_hourly_history():
     ]
     assert result.iloc[0]["high"] == 105.0
     assert result.iloc[0]["close"] == 104.0
+    assert result.iloc[-1]["open"] == 108.0
     assert "1h resampled to 4h" in result.attrs["provider"]
 
