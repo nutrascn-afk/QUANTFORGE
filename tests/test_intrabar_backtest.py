@@ -61,14 +61,14 @@ def test_higher_timeframe_signal_is_exited_on_one_minute_bars(monkeypatch, timef
 def test_crypto_intrabar_replay_rejects_missing_signal_timeframe_candle():
     import backend.backtest as backtest
 
-    signal_index = pd.date_range("2026-01-01", periods=63, freq="4h", tz="UTC")
+    signal_index = pd.date_range("2026-01-01", periods=64, freq="4h", tz="UTC")
     signal_close = np.full(len(signal_index), 100.0)
     signal_frame = pd.DataFrame({
         "open": signal_close, "high": signal_close + 1,
         "low": signal_close - 1, "close": signal_close,
         "volume": np.full(len(signal_index), 1000.0),
     }, index=signal_index).drop(signal_index[20])
-    minute_index = pd.date_range(signal_index[0], periods=63 * 240,
+    minute_index = pd.date_range(signal_index[0], periods=64 * 240,
         freq="min", tz="UTC")
     minute_close = np.full(len(minute_index), 100.0)
     minute_frame = pd.DataFrame({
