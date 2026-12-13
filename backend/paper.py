@@ -2,7 +2,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timezone, date
 import math
 
-from .risk import size_position
+from .engine import calculate_position_size
 
 
 @dataclass
@@ -267,7 +267,7 @@ class PaperBroker:
             self.paused = True
             self.lock_reason = "Invalid portfolio exposure; emergency risk lock."
             return {"opened": False, "reason": self.lock_reason}
-        decision = size_position(equity, px, stop, self.risk_fraction * risk_scale,
+        decision = calculate_position_size(equity, px, stop, self.risk_fraction * risk_scale,
                                  self.max_exposure, current_exposure)
         if not decision.allowed:
             return {"opened": False, "reason": decision.reason}
