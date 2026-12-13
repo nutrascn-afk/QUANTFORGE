@@ -48,6 +48,7 @@ def test_archive_reset_requires_supabase(monkeypatch):
 def test_archive_reset_verifies_archive_before_persisting_new_account(monkeypatch):
     import backend.main as main
     original_broker = main.broker
+    monkeypatch.setattr(main, "broker", original_broker)
     calls = []
 
     class FakeCloud:
