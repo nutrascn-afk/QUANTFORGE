@@ -1,4 +1,4 @@
-name: Independent Copilot code review
+name: Copilot review availability check
 
 on:
   pull_request:
@@ -9,17 +9,28 @@ permissions:
   pull-requests: write
 
 jobs:
-  request-independent-review:
+  check-review-eligibility:
     if: github.event.pull_request.head.ref == 'quant/research-engine-consolidation'
     runs-on: ubuntu-latest
     steps:
-      - name: Request GitHub Copilot review
+      - name: Attempt independent Copilot review
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/copilot-code-review" \
+          set +e
+          response=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/copilot-code-review" \
             --method POST \
             -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2026-03-10"
+            -H "X-GitHub-Api-Version: 2026-03-10" 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "$response"
+          elif echo "$response" | grep -q "ACTOR_INELIGIBLE"; then
+            echo "::warning::GitHub Actions actor has no Copilot Code Review entitlement. Independent reviewer sign-off is still required; this is not a completed review."
+          else
+            echo "$response"
+            exit "$status"
+          fi
