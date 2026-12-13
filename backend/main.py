@@ -705,6 +705,9 @@ def _fetch_complete_minute_history(symbol, market, since, until=None, max_pages=
             # A provider may impose a smaller page limit. Continue until it
             # returns no newer rows; a short page alone is not end-of-history.
             continue
+    else:
+        if cursor <= end:
+            raise RuntimeError("One-minute history exceeded the safe pagination limit; refusing to advance the position.")
     if not frames:
         return pd.DataFrame(columns=["open", "high", "low", "close", "volume"],
                             index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
