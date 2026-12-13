@@ -36,7 +36,7 @@ TIMEFRAMES = {"1h": pd.Timedelta(hours=1), "4h": pd.Timedelta(hours=4),
               "1d": pd.Timedelta(days=1)}
 
 
-def fetch_history(market_data, symbol, timeframe, start, end, max_bars=50000):
+def _fetch_history_pages(market_data, symbol, timeframe, start, end, max_bars=50000):
     """Fetch bounded CCXT history in advancing chunks; never invent missing bars."""
     chunks = []
     cursor = pd.Timestamp(start)
@@ -75,6 +75,31 @@ def fetch_history(market_data, symbol, timeframe, start, end, max_bars=50000):
         raise RuntimeError(f"No usable {timeframe} history returned for {symbol}.")
     result.attrs["provider"] = chunks[0].attrs.get("provider", "CCXT")
     return result
+
+
+def _resample_hourly_to_4h(hourly):
+    grouped = hourly.resample("4h", label="left", closed="left")
+    result = grouped.agg({
+        "open": "first", "high": "max", "low": "min",
+        "close": "last", "volume": "sum",
+    })
+    counts = grouped["close"].count()
+    result = result.loc[counts == 4].dropna(subset=["open", "high", "low", "close"])
+    result.attrs["provider"] = f"{hourly.attrs.get('provider', 'CCXT')} (1h resampled to 4h)"
+    return result
+
+
+def fetch_history(market_data, symbol, timeframe, start, end, max_bars=50000):
+    try:
+        return _fetch_history_pages(market_data, symbol, timeframe, start, end, max_bars)
+    except Exception as exc:
+        if timeframe != "4h" or "unsupported granularity" not in str(exc).lower():
+            raise
+        hourly = _fetch_history_pages(market_data, symbol, "1h", start, end, max_bars)
+        resampled = _resample_hourly_to_4h(hourly)
+        if resampled.empty:
+            raise RuntimeError("Hourly provider data could not form any complete 4h candles.") from exc
+        return resampled
 
 
 def training_score(metrics):
