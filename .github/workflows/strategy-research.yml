@@ -1,13 +1,11 @@
 name: QUANTFORGE historical strategy research
 
 on:
-  pull_request:
-    paths:
-      - "backend/backtest.py"
-      - "backend/market.py"
-      - "scripts/run_strategy_research.py"
-      - ".github/workflows/strategy-research.yml"
   workflow_dispatch:
+
+concurrency:
+  group: quantforge-historical-strategy-research
+  cancel-in-progress: false
 
 permissions:
   contents: read
