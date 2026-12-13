@@ -27,6 +27,7 @@ from .ai_providers import run_independent_reviews,provider_status,configure_quot
 from .ai_intelligence import (build_decision_intelligence,evaluate_committee_history,
     record_and_resolve_forecasts,evaluate_forecast_history)
 from .strategy import Signal
+from .engine import rebase_signal, resolve_exit
 from .backtest import run_backtest
 from .news import headlines
 from .ai import advise,daily_review
@@ -732,7 +733,7 @@ def supervise_open_positions_once():
                     current=broker.positions.get(snapshot.symbol)
                     if current is None:
                         break
-                    bar_exit=resolve_bar_exit(current,open_price,high_price,low_price)
+                    bar_exit=resolve_exit(current,open_price,high_price,low_price)
                     if bar_exit.get("status")=="invalid_data":
                         errors+=1
                         continue
@@ -1727,13 +1728,11 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
      deviation=abs(current_price-reference_price)
      if deviation>0.5*signal_atr:
       raise ValueError("Price moved more than 0.5 signal-timeframe ATR; candidate expired.")
-     shift=current_price-reference_price
-     selected={**selected,"price":current_price,
-               "stop":float(selected["stop"])+shift,
-               "target":float(selected["target"])+shift}
-     if not (selected["stop"]<current_price<selected["target"] if selected["side"]=="long"
-             else selected["target"]<current_price<selected["stop"]):
-      raise ValueError("Rebased stop/target geometry is invalid at current price.")
+     adjusted_signal,adjustment_error=rebase_signal(
+         Signal(**selected),current_price,signal_atr,max_distance_atr=0.5)
+     if adjustment_error:
+      raise ValueError(adjustment_error)
+     selected=adjusted_signal.__dict__
      entry_guard={"allowed":True,"price":current_price,
                   "price_source":"fresh_completed_1m_close",
                   "signal_reference":reference_price,"deviation_atr":round(deviation/signal_atr,4),
