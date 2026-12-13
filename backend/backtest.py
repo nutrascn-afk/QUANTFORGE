@@ -71,6 +71,7 @@ def run_backtest(
     volatility_regime="stable",
     regime_confidence=0.0,
     trailing_atr_frame=None,
+    symbol="BACKTEST",
 ):
     """Replay the live strategy ensemble and shared sizing/exit rules.
 
@@ -194,7 +195,7 @@ def run_backtest(
             continue
         try:
             _, ranked, _ = generate_ranked_candidates(
-                data.iloc[:i + 1], "BACKTEST",
+                data.iloc[:i + 1], symbol,
                 regime=regime, volatility_regime=volatility_regime,
                 regime_confidence=regime_confidence,
             )
