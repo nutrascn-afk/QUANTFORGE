@@ -369,3 +369,10 @@ class PaperBroker:
             self.lock_reason = "Daily loss limit reached."
         elif drawdown >= self.max_drawdown:
             self.lock_reason = "Maximum drawdown reached."
+        elif (self.lock_reason == "Maximum drawdown reached."
+              and drawdown < self.max_drawdown * 0.80):
+            # Require a meaningful recovery before reopening entries. The
+            # 20% hysteresis prevents repeated lock/unlock oscillation around
+            # the hard drawdown threshold. Daily and emergency locks are not
+            # cleared by this path.
+            self.lock_reason = None
