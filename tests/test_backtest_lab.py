@@ -58,4 +58,3 @@ def test_stop_first_policy_when_stop_and_target_both_touched(monkeypatch):
     )
     assert result["trade_log"]
     assert result["trade_log"][0]["exit_reason"] == "stop"
-        assert result["trade_log"][0]["exit_reason"] == "stop_loss"
