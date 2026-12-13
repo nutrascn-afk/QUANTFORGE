@@ -357,7 +357,8 @@ def run_backtest(
             "long_only": bool(long_only),
             "allowed_strategies": sorted(allowed) if allowed is not None else "all",
             "regime": regime,
-            "volatility_regime": volatility_regime,\n            "risk_throttle": "shared risk_throttle with historical clock and closed-trade streak",
+            "volatility_regime": volatility_regime,
+            "risk_throttle": "shared risk_throttle with historical clock and closed-trade streak",
             "regime_confidence": regime_confidence,
             "risk_fraction": risk_fraction,
             "legacy_ema_parameters_retained_for_api_compatibility": {
