@@ -1,10 +1,17 @@
 name: QUANTFORGE historical strategy research
 
 on:
+  push:
+    branches: [quant/research-engine-consolidation]
+    paths:
+      - "backend/backtest.py"
+      - "backend/market.py"
+      - "scripts/run_strategy_research.py"
+      - ".github/workflows/strategy-research.yml"
   workflow_dispatch:
 
 concurrency:
-  group: quantforge-historical-strategy-research
+  group: quantforge-historical-strategy-research-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -13,7 +20,7 @@ permissions:
 jobs:
   historical-research:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CRYPTO_EXCHANGE: binanceus,coinbaseexchange
       PYTHONUNBUFFERED: "1"
