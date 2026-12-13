@@ -18,6 +18,8 @@ def configured_broker():
     broker = PaperBroker(balance=10000, fee_rate=0, spread_bps=0, slippage_bps=0)
     signal = Signal("BTC/USD", "long", 100, 90, 105, .7, "test", "test position")
     assert broker.open(signal)["opened"]
+    from datetime import datetime, timezone, timedelta
+    broker.positions["BTC/USD"].opened_at = (datetime.now(timezone.utc)-timedelta(minutes=3)).isoformat()
     return broker
 
 
