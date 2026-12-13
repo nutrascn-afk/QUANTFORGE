@@ -139,3 +139,25 @@ def test_supervisor_does_not_skip_unavailable_minute_history(monkeypatch):
     assert result["processed_bars"] == 0
     assert "BTC/USD" in broker.positions
     assert any(kind == "position_supervision_history_gap" for kind, _ in events)
+
+def test_crypto_supervisor_fails_closed_on_internal_minute_gap(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone
+
+    broker = configured_broker()
+    frame = market_frame(datetime.now(timezone.utc), price=101.0)
+    broker.positions["BTC/USD"].opened_at = frame.index[-8].isoformat()
+    broker.positions["BTC/USD"].last_processed_bar = frame.index[-8].isoformat()
+    frame = frame.drop(frame.index[-4])
+    events = []
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(main.store, "log", lambda kind, payload: events.append((kind, payload)))
+    monkeypatch.setattr(main, "persist_broker_state", lambda: True)
+
+    result = main.supervise_open_positions_once()
+
+    assert result["history_gaps"] == 1
+    assert result["processed_bars"] == 0
+    assert broker.positions["BTC/USD"].last_processed_bar == frame.index[-8].isoformat()
+    assert any(kind == "position_supervision_history_gap" for kind, _ in events)
