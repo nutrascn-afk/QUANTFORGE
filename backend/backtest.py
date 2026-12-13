@@ -567,7 +567,8 @@ def run_intrabar_backtest(
         if position is None and hard_lock_reason is None:
             failed = False
             try:
-                window = data.iloc[:i + 1]
+                # At the start of interval i, only bars strictly before i are complete.
+                window = data.iloc[:i]
                 forecast = volatility_forecast(window)
                 vol_context = {**forecast,
                     "volatility_regime": forecast.get("volatility_regime", "stable")}
