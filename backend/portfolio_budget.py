@@ -1,4 +1,4 @@
-"""Deterministic per-market portfolio risk budgeting; never increases configured base risk."""
+"""Deterministic correlation-only portfolio budget; volatility haircuts live in risk_throttle."""
 from __future__ import annotations
 
 import math
@@ -19,9 +19,10 @@ def _returns(frame):
 def dynamic_risk_budget(frames, symbol, open_positions=None, min_observations=60):
     """Return a 0..1 risk multiplier from inverse volatility and held-position correlation.
 
-    Weights are relative to the most attractive (lowest-volatility) eligible symbol
-    in the current market scan. This only scales down the configured risk_per_trade;
-    it never changes the broker's hard exposure, daily-loss, or drawdown limits.
+    Volatility is measured for diagnostics only. It is not applied as a second
+    haircut because risk_throttle already owns volatility/event scaling.
+    Correlation to held positions may reduce the configured risk_per_trade;
+    hard broker exposure, daily-loss, and drawdown limits remain unchanged.
     """
     frames = frames or {}
     returns = {name: _returns(frame) for name, frame in frames.items()}
@@ -39,9 +40,9 @@ def dynamic_risk_budget(frames, symbol, open_positions=None, min_observations=60
     if target_vol is None:
         return {"status": "invalid_volatility", "symbol": symbol, "risk_scale": 0.0,
                 "reason": "Target volatility is zero or invalid; new risk allocation blocked."}
-    inverse = {name: 1.0 / vol for name, vol in eligible.items()}
-    max_inverse = max(inverse.values())
-    volatility_scale = min(1.0, inverse[symbol] / max_inverse)
+    # Exactly one volatility haircut is applied by quant_research.risk_throttle.
+    # This layer handles correlation only, avoiding multiplicative double-counting.
+    volatility_scale = 1.0
 
     held = set((open_positions or {}).keys()) if isinstance(open_positions, dict) else set()
     correlations = []
@@ -63,7 +64,7 @@ def dynamic_risk_budget(frames, symbol, open_positions=None, min_observations=60
     else:
         correlation_scale = 1.0 - 0.75 * ((max_abs_corr - 0.70) / 0.20)
 
-    scale = max(0.0, min(1.0, volatility_scale * correlation_scale))
+    scale = max(0.0, min(1.0, correlation_scale))
     return {"status": "complete", "symbol": symbol,
             "risk_scale": round(scale, 4),
             "volatility": round(target_vol, 8),
@@ -73,5 +74,5 @@ def dynamic_risk_budget(frames, symbol, open_positions=None, min_observations=60
             "held_correlations": correlations,
             "observations": int(len(target)),
             "universe_size": len(eligible),
-            "method": "Per-market inverse-volatility risk budget with correlation penalty",
-            "policy": "Risk multiplier is capped at 1.0; hard broker limits remain authoritative."}
+            "method": "Correlation-only portfolio budget; volatility scaling is owned by risk_throttle",
+            "policy": "Risk multiplier is capped at 1.0; volatility is not multiplied twice and hard broker limits remain authoritative."}
