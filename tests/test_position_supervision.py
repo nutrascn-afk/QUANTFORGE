@@ -32,8 +32,9 @@ def test_fresh_one_minute_bar_closes_target_without_waiting_for_full_market_scan
     broker.positions["BTC/USD"].opened_at = frame.index[-5].isoformat()
     events = []
     monkeypatch.setattr(main, "broker", broker)
-    monkeypatch.setattr(main.market_data, "candles",
-                        lambda *args: frame)
+    monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
     monkeypatch.setattr(main.store, "log", lambda kind, payload: events.append((kind, payload)))
     monkeypatch.setattr(main, "persist_broker_state", lambda: True)
     monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
@@ -53,8 +54,9 @@ def test_stale_one_minute_data_never_marks_or_closes_positions(monkeypatch):
 
     broker = configured_broker()
     monkeypatch.setattr(main, "broker", broker)
-    monkeypatch.setattr(main.market_data, "candles",
-                        lambda *args: market_frame(datetime.now(timezone.utc)-timedelta(days=2)))
+    stale_frame = market_frame(datetime.now(timezone.utc)-timedelta(days=2))
+    monkeypatch.setattr(main.market_data, "candles", lambda *args: stale_frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: stale_frame)
     monkeypatch.setattr(main.store, "log", lambda *args: None)
     monkeypatch.setattr(main, "persist_broker_state", lambda: True)
 
@@ -80,8 +82,9 @@ def test_adverse_mark_change_is_persisted_without_new_best_price(monkeypatch):
     persisted = []
 
     monkeypatch.setattr(main, "broker", broker)
-    monkeypatch.setattr(main.market_data, "candles",
-                        lambda *args: frame)
+    monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
     monkeypatch.setattr(main.store, "log", lambda *args: None)
     monkeypatch.setattr(main, "persist_broker_state", lambda: persisted.append(broker.export_state()) or True)
     monkeypatch.setattr(main, "notify", lambda message: {"sent": False})
@@ -104,6 +107,7 @@ def test_supervisor_processes_all_pending_minute_bars_in_order(monkeypatch):
     broker.positions["BTC/USD"].opened_at = frame.index[-5].isoformat()
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
     monkeypatch.setattr(main, "store", type("Store", (), {"log": lambda *args: None})())
     monkeypatch.setattr(main, "persist_broker_state", lambda: True)
     monkeypatch.setattr(main, "notify", lambda *args: {"sent": False})
@@ -127,6 +131,7 @@ def test_supervisor_does_not_skip_unavailable_minute_history(monkeypatch):
     events = []
     monkeypatch.setattr(main, "broker", broker)
     monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
     monkeypatch.setattr(main.store, "log", lambda kind, payload: events.append((kind, payload)))
     monkeypatch.setattr(main, "persist_broker_state", lambda: True)
 
