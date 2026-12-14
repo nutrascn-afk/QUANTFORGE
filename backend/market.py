@@ -25,7 +25,9 @@ class MarketData:
     """Read-only market data with bounded caching and provider telemetry."""
     CACHE_TTL_SECONDS = {"1m": 20, "5m": 60, "15m": 180, "30m": 300,
                          "1h": 600, "4h": 1800, "1d": 3600}
-    CACHE_MAX_ENTRIES = 256
+    # Render's 512 MiB instance must not retain an unbounded set of DataFrames.
+    CACHE_MAX_ENTRIES = 48
+    CACHE_MAX_BYTES = 16 * 1024 * 1024
 
     def __init__(self):
         self._cache = OrderedDict()
@@ -49,9 +51,15 @@ class MarketData:
             self._stats["last_error_at"] = datetime.now(timezone.utc).isoformat()
             self._stats["last_error"] = str(error)[:300]
 
+    def _cache_size_bytes_locked(self):
+        return sum(int(frame.memory_usage(index=True, deep=True).sum())
+                   for _, frame in self._cache.values())
+
     def cache_status(self):
         with self._cache_lock:
             return {**self._stats, "cache_entries": len(self._cache),
+                "cache_bytes": self._cache_size_bytes_locked(),
+                "cache_max_bytes": self.CACHE_MAX_BYTES,
                 "cache_max_entries": self.CACHE_MAX_ENTRIES,
                 "cache_ttl_seconds": dict(self.CACHE_TTL_SECONDS),
                 "policy": "Fresh cache only; expired candles are never served as current data."}
@@ -82,7 +90,10 @@ class MarketData:
             with self._cache_lock:
                 self._cache[key] = (time.monotonic(), result.copy(deep=True))
                 self._cache.move_to_end(key)
-                while len(self._cache) > self.CACHE_MAX_ENTRIES:
+                while self._cache and (
+                    len(self._cache) > self.CACHE_MAX_ENTRIES
+                    or self._cache_size_bytes_locked() > self.CACHE_MAX_BYTES
+                ):
                     self._cache.popitem(last=False)
             self._record_success(provider)
             return result
