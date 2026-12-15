@@ -2084,13 +2084,10 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
       item["paper_execution"]={"opened":False,"reason":entry_guard.get("reason","Execution quote validation failed.")}
      elif not cloud_persistence_allows_entries(cloud_store):
       item["paper_execution"]={"opened":False,"reason":"Supabase persistence degraded; new paper entries are blocked until cloud persistence recovers."}
-     elif not position_supervision_allows_entries(
+     elif (supervision_gate := position_supervision_allows_entries(
          last_position_supervision_cycle, len(broker.positions)
-     )[0]:
-      supervision_allowed, supervision_reason = position_supervision_allows_entries(
-          last_position_supervision_cycle, len(broker.positions)
-      )
-      item["paper_execution"]={"opened":False,"reason":supervision_reason}
+     ))[0] is False:
+      item["paper_execution"]={"opened":False,"reason":supervision_gate[1]}
      elif not broker.paused and not broker.lock_reason:
       item["paper_execution"]=broker.open(
           Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0),
