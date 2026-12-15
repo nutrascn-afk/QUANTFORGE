@@ -280,3 +280,26 @@ def test_supervisor_does_not_advance_position_when_candle_persistence_fails(monk
     assert broker.positions["BTC/USD"].last_processed_bar == original_last_processed
     assert "BTC/USD" in broker.positions
     assert loaded == []
+
+
+def test_minute_history_refuses_to_mix_providers_across_pages(monkeypatch):
+    import backend.main as main
+    import pytest
+
+    start = pd.Timestamp("2026-01-01T00:00:00Z")
+    first = market_frame(start + pd.Timedelta(minutes=2)).iloc[-3:-1].copy()
+    second = market_frame(start + pd.Timedelta(minutes=4)).iloc[-3:-1].copy()
+    first.attrs["provider"] = "CCXT/kraken"
+    second.attrs["provider"] = "Yahoo Finance"
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(True)
+        return first if len(calls) == 1 else second
+
+    monkeypatch.setattr(main.market_data, "candles_since", fetch)
+
+    with pytest.raises(RuntimeError, match="changed providers"):
+        main._fetch_complete_minute_history(
+            "BTC/USD", "crypto", start, start + pd.Timedelta(minutes=5)
+        )
