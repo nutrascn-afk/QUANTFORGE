@@ -1116,13 +1116,14 @@ def health():
     scan_health = scan_runtime_status()
     supervision = position_supervision_status()
     memory = runtime_memory_status()
+    cache = market_data.cache_status()
     last_scan = last_auto_scan_cycle or {}
     return {"status":"ok","mode":"paper-only","live_trading":False,
         "autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),
         "persistence_enabled":cloud_store.enabled,
         "persistence_healthy":cloud_store.enabled and not cloud_store.last_error,
         "persistence_last_saved_at":cloud_store.last_saved_at,
-        "persistence_error":cloud_store.last_error,
+        "persistence_error_present":bool(cloud_store.last_error),
         "daily_ai_review_enabled":settings.ai_daily_review_enabled and bool(settings.gemini_api_keys),
         "scan_health":scan_health["health"],"scan_age_seconds":scan_health["age_seconds"],
         "scan_last_completed_at":last_scan.get("ts"),
@@ -1132,7 +1133,15 @@ def health():
             for item in last_scan.get("markets",[])],
         "position_supervision":supervision,
         "memory_pressure":memory["pressure"],"memory_rss_mb":memory["rss_mb"],
-        "market_data_cache":market_data.cache_status(),
+        "market_data_cache":{
+            "cache_entries":cache["cache_entries"],"cache_bytes":cache["cache_bytes"],
+            "cache_max_bytes":cache["cache_max_bytes"],
+            "requests":cache["requests"],"cache_hits":cache["cache_hits"],
+            "provider_successes":cache["provider_successes"],
+            "provider_failures":cache["provider_failures"],
+            "last_success_at":cache["last_success_at"],
+            "last_error_at":cache["last_error_at"],"last_provider":cache["last_provider"],
+        },
         "version":"1.2.0"}
 
 @app.get("/api/data/providers")
