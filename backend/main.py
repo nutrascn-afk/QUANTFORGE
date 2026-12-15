@@ -1338,6 +1338,17 @@ def operations_status():
             if str(e.get("kind","")).endswith("_error") or e.get("kind")=="auto_scan_market_error"]
     agents=agent_status()["agents"]
     universe=automatic_scan_universe()
+    with broker_lock:
+        open_position_count=len(broker.positions)
+    entry_allowed, entry_block_reason = position_supervision_allows_entries(
+        last_position_supervision_cycle, open_position_count
+    )
+    supervision_health=position_supervision_status()
+    supervision_health.update({
+        "open_positions":open_position_count,
+        "new_entries_allowed":entry_allowed,
+        "entry_block_reason":entry_block_reason,
+    })
     with research_lock:
         research_items=list(latest_research.values())[-60:]
         research_count=len(latest_research)
@@ -1350,6 +1361,7 @@ def operations_status():
         "autorun":settings.bot_autorun,"scan_interval_seconds":settings.scan_interval_seconds,
         "last_scan_cycle":last_auto_scan_cycle,
         "position_supervision":last_position_supervision_cycle,
+        "position_supervision_status":supervision_health,
         "scan_age_seconds":scan_runtime_status()["age_seconds"],
         "scan_health":scan_runtime_status()["health"],
         "runtime":{"memory":runtime_memory_status(),"market_data_cache":market_data.cache_status()},
