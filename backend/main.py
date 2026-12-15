@@ -762,6 +762,7 @@ def _fetch_complete_minute_history(symbol, market, since, until=None, max_pages=
     end = pd.Timestamp.now(tz="UTC").floor("min") if until is None else pd.Timestamp(until)
     end = end.tz_localize("UTC") if end.tzinfo is None else end.tz_convert("UTC")
     frames = []
+    provider = None
     for _ in range(max_pages):
         page = market_data.candles_since(
             symbol, market, "1m", since=cursor, until=end, max_bars=50000
@@ -769,6 +770,11 @@ def _fetch_complete_minute_history(symbol, market, since, until=None, max_pages=
         if page is None or page.empty:
             break
         page = page.sort_index()
+        page_provider = getattr(page, "attrs", {}).get("provider")
+        if page_provider:
+            if provider is not None and provider != page_provider:
+                raise RuntimeError("Minute-history pagination changed providers; refusing to mix candle sources.")
+            provider = page_provider
         frames.append(page)
         last_stamp = pd.Timestamp(page.index[-1])
         last_stamp = last_stamp.tz_localize("UTC") if last_stamp.tzinfo is None else last_stamp.tz_convert("UTC")
@@ -788,6 +794,8 @@ def _fetch_complete_minute_history(symbol, market, since, until=None, max_pages=
                             index=pd.DatetimeIndex([], tz="UTC", name="timestamp"))
     result = pd.concat(frames).sort_index()
     result = result.loc[~result.index.duplicated(keep="last")]
+    if provider:
+        result.attrs["provider"] = provider
     return result
 
 
@@ -802,12 +810,47 @@ def supervise_open_positions_once():
     for snapshot in positions:
         try:
             since = snapshot.last_processed_bar or snapshot.opened_at
+            position_market = market_for_symbol(snapshot.symbol)
             frame = _fetch_complete_minute_history(
-                snapshot.symbol, market_for_symbol(snapshot.symbol), since
+                snapshot.symbol, position_market, since
             )
             if frame is None or len(frame)<2:
                 errors+=1
                 continue
+            if cloud_store.enabled:
+                provider = getattr(frame, "attrs", {}).get("provider")
+                if not provider:
+                    errors+=1
+                    store.log("position_candle_persistence_error",{
+                        "symbol":snapshot.symbol,
+                        "detail":"Market-data provider identity is missing; position was not advanced."
+                    })
+                    continue
+                try:
+                    cloud_store.save_market_candles(
+                        snapshot.symbol, position_market, "1m", provider, frame
+                    )
+                    stored_rows = cloud_store.load_market_candles(
+                        snapshot.symbol, position_market, "1m", provider,
+                        since=since, until=pd.Timestamp.now(tz="UTC"), max_rows=50000
+                    )
+                    if stored_rows:
+                        stored_frame = pd.DataFrame(stored_rows)
+                        stored_frame["ts"] = pd.to_datetime(stored_frame["ts"], utc=True)
+                        stored_frame = stored_frame.set_index("ts")[
+                            ["open", "high", "low", "close", "volume"]
+                        ]
+                        frame = pd.concat([stored_frame, frame]).sort_index()
+                        frame = frame.loc[~frame.index.duplicated(keep="last")]
+                        frame.attrs["provider"] = provider
+                except Exception as candle_error:
+                    errors+=1
+                    store.log("position_candle_persistence_error",{
+                        "symbol":snapshot.symbol,"provider":provider,
+                        "error_type":type(candle_error).__name__,
+                        "detail":"Durable minute-candle persistence failed; position was not advanced."
+                    })
+                    continue
             as_of=completed_bar_as_of(frame)
             freshness=market_data_freshness(as_of,"1m")
             if freshness["stale"]:
