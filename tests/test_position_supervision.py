@@ -210,3 +210,73 @@ def test_minute_history_fails_closed_when_pagination_cap_is_exhausted(monkeypatc
             max_pages=1,
         )
 
+
+
+def test_supervisor_persists_provider_scoped_minute_candles_before_processing(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone
+
+    broker = configured_broker()
+    frame = market_frame(datetime.now(timezone.utc), price=101.0)
+    frame.attrs["provider"] = "CCXT/kraken"
+    broker.positions["BTC/USD"].opened_at = frame.index[-5].isoformat()
+    saved = []
+    loaded = []
+
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(main.market_data, "candles", lambda *args: frame)
+    monkeypatch.setattr(main.cloud_store, "enabled", True)
+    monkeypatch.setattr(
+        main.cloud_store, "save_market_candles",
+        lambda *args, **kwargs: saved.append((args, kwargs)) or len(frame),
+    )
+    monkeypatch.setattr(
+        main.cloud_store, "load_market_candles",
+        lambda *args, **kwargs: loaded.append((args, kwargs)) or [],
+    )
+    monkeypatch.setattr(main.store, "log", lambda *args: None)
+    monkeypatch.setattr(main, "persist_broker_state", lambda: True)
+    monkeypatch.setattr(main, "notify", lambda *args: {"sent": False})
+
+    result = main.supervise_open_positions_once()
+
+    assert saved
+    assert loaded
+    assert saved[0][0][0:4] == ("BTC/USD", "crypto", "1m", "CCXT/kraken")
+    assert result["processed_bars"] >= 1
+
+
+def test_supervisor_does_not_advance_position_when_candle_persistence_fails(monkeypatch):
+    import backend.main as main
+    from datetime import datetime, timezone
+
+    broker = configured_broker()
+    frame = market_frame(datetime.now(timezone.utc), price=101.0)
+    frame.attrs["provider"] = "CCXT/kraken"
+    position = broker.positions["BTC/USD"]
+    position.opened_at = frame.index[-5].isoformat()
+    original_last_processed = position.last_processed_bar
+    loaded = []
+
+    def fail_save(*args, **kwargs):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(main, "broker", broker)
+    monkeypatch.setattr(main.market_data, "candles_since", lambda *args, **kwargs: frame)
+    monkeypatch.setattr(main.cloud_store, "enabled", True)
+    monkeypatch.setattr(main.cloud_store, "save_market_candles", fail_save)
+    monkeypatch.setattr(
+        main.cloud_store, "load_market_candles",
+        lambda *args, **kwargs: loaded.append(True) or [],
+    )
+    monkeypatch.setattr(main.store, "log", lambda *args: None)
+    monkeypatch.setattr(main, "persist_broker_state", lambda: True)
+
+    result = main.supervise_open_positions_once()
+
+    assert result["errors"] == 1
+    assert result["processed_bars"] == 0
+    assert broker.positions["BTC/USD"].last_processed_bar == original_last_processed
+    assert "BTC/USD" in broker.positions
+    assert loaded == []
