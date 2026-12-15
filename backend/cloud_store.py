@@ -1,3 +1,4 @@
+import math
 import uuid
 from datetime import datetime, timezone
 
@@ -28,6 +29,8 @@ class SupabasePersistence:
         self.last_error = None
         self.last_state_error = None
         self.last_event_error = None
+        self.last_candle_error = None
+        self.last_candle_saved_at = None
         self.last_saved_at = None
         self.restored = False
         self.client = httpx.Client(timeout=8.0) if self.enabled else None
@@ -100,6 +103,119 @@ class SupabasePersistence:
             self._refresh_error()
             raise
 
+    @staticmethod
+    def _utc_iso(value):
+        if hasattr(value, "to_pydatetime"):
+            value = value.to_pydatetime()
+        if not isinstance(value, datetime):
+            value = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        else:
+            value = value.astimezone(timezone.utc)
+        return value.isoformat()
+
+    def save_market_candles(self, symbol, market, timeframe, provider, frame,
+                            max_rows=2000):
+        """Idempotently persist validated same-provider 1m OHLCV history."""
+        if not self.enabled:
+            return 0
+        if timeframe != "1m":
+            raise ValueError("Only one-minute candles may be persisted for position supervision.")
+        if not symbol or not market or not provider:
+            raise ValueError("symbol, market and provider are required for candle persistence.")
+        if isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= 50000:
+            raise ValueError("max_rows must be between 1 and 50000.")
+        if frame is None or frame.empty:
+            return 0
+        required = ("open", "high", "low", "close", "volume")
+        if any(column not in frame.columns for column in required):
+            raise ValueError("Candle frame is missing required OHLCV columns.")
+        captured_at = datetime.now(timezone.utc).isoformat()
+        rows = []
+        for stamp, candle in frame.tail(max_rows).iterrows():
+            values = {name: float(candle[name]) for name in required}
+            if not all(math.isfinite(value) for value in values.values()):
+                raise ValueError("Candle contains a non-finite OHLCV value.")
+            if (min(values[name] for name in ("open", "high", "low", "close")) <= 0
+                    or values["volume"] < 0
+                    or values["high"] < max(values["open"], values["close"], values["low"])
+                    or values["low"] > min(values["open"], values["close"], values["high"])):
+                raise ValueError("Candle contains invalid OHLCV relationships.")
+            rows.append({
+                "provider": str(provider),
+                "market": str(market),
+                "symbol": str(symbol),
+                "timeframe": timeframe,
+                "ts": self._utc_iso(stamp),
+                **values,
+                "captured_at": captured_at,
+            })
+        if not rows:
+            return 0
+        try:
+            self._request(
+                "POST", "quantforge_candles",
+                params={"on_conflict": "provider,market,symbol,timeframe,ts"},
+                headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+                json=rows,
+            )
+            self.last_candle_saved_at = captured_at
+            self.last_candle_error = None
+            self._refresh_error()
+            return len(rows)
+        except Exception as exc:
+            self.last_candle_error = str(exc)[:300]
+            self._refresh_error()
+            raise
+
+    def load_market_candles(self, symbol, market, timeframe, provider, since, until,
+                            max_rows=50000):
+        """Load a bounded, ordered candle range from exactly one data provider."""
+        if not self.enabled:
+            return []
+        if timeframe != "1m":
+            raise ValueError("Only one-minute candles may be loaded for position supervision.")
+        if not symbol or not market or not provider:
+            raise ValueError("symbol, market and provider are required for candle retrieval.")
+        if isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= 50000:
+            raise ValueError("max_rows must be between 1 and 50000.")
+        start_iso = self._utc_iso(since)
+        end_iso = self._utc_iso(until)
+        if datetime.fromisoformat(end_iso) < datetime.fromisoformat(start_iso):
+            raise ValueError("until must not precede since.")
+        rows = []
+        page_size = min(1000, max_rows)
+        try:
+            while len(rows) < max_rows:
+                offset = len(rows)
+                end = min(offset + page_size, max_rows) - 1
+                response = self._request(
+                    "GET", "quantforge_candles",
+                    params={
+                        "select": "ts,open,high,low,close,volume",
+                        "provider": f"eq.{provider}",
+                        "market": f"eq.{market}",
+                        "symbol": f"eq.{symbol}",
+                        "timeframe": f"eq.{timeframe}",
+                        "ts": f"gte.{start_iso}",
+                        "and": f"(ts.lte.{end_iso})",
+                        "order": "ts.asc",
+                    },
+                    headers={"Range": f"{offset}-{end}"},
+                )
+                page = response.json()
+                rows.extend(page)
+                if len(page) < (end - offset + 1):
+                    break
+            self.last_candle_error = None
+            self._refresh_error()
+            return rows
+        except Exception as exc:
+            self.last_candle_error = str(exc)[:300]
+            self._refresh_error()
+            raise
+
     def _load_event_rows(self, limit, kind=None):
         rows = []
         page_size = 250
@@ -157,13 +273,16 @@ class SupabasePersistence:
             raise
 
     def _refresh_error(self):
-        self.last_error = self.last_state_error or self.last_event_error
+        self.last_error = (self.last_state_error or self.last_event_error
+                           or self.last_candle_error)
 
     def status(self):
         return {"enabled": self.enabled, "restored": self.restored,
                 "last_saved_at": self.last_saved_at, "last_error": self.last_error,
                 "last_state_error": self.last_state_error,
-                "last_event_error": self.last_event_error}
+                "last_event_error": self.last_event_error,
+                "last_candle_saved_at": self.last_candle_saved_at,
+                "last_candle_error": self.last_candle_error}
 
     def archive_paper_account(self, snapshot, archive_id=None):
         """Durably archive the complete PaperBroker snapshot before any reset.
