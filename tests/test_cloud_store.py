@@ -59,3 +59,96 @@ def test_load_events_bounds_recent_cache_and_preserves_critical_records():
     assert events == sorted(events, key=lambda event: event["id"])
     assert len(fake.calls) == 6
     assert cloud.last_error is None
+
+
+def test_minute_candles_are_upserted_and_loaded_for_one_provider():
+    import pandas as pd
+
+    class CandleClient:
+        def __init__(self):
+            self.calls = []
+            self.rows = []
+
+        def request(self, method, url, headers=None, params=None, json=None, **kwargs):
+            self.calls.append({
+                "method": method, "url": url, "headers": headers,
+                "params": params, "json": json,
+            })
+            if method == "POST":
+                self.rows = json
+                return FakeResponse([])
+            start, end = map(int, headers["Range"].split("-"))
+            return FakeResponse(self.rows[start:end + 1])
+
+    cloud = SupabasePersistence("https://example.supabase.co", "service-role-test")
+    fake = CandleClient()
+    cloud.client = fake
+    index = pd.date_range("2026-12-15T10:00:00Z", periods=2, freq="min")
+    frame = pd.DataFrame({
+        "open": [100.0, 101.0], "high": [102.0, 103.0],
+        "low": [99.0, 100.0], "close": [101.0, 102.0],
+        "volume": [10.0, 12.0],
+    }, index=index)
+
+    saved = cloud.save_market_candles(
+        "BTC/USD", "crypto", "1m", "CCXT/kraken", frame
+    )
+    loaded = cloud.load_market_candles(
+        "BTC/USD", "crypto", "1m", "CCXT/kraken",
+        since=index[0], until=index[-1], max_rows=100,
+    )
+
+    assert saved == 2
+    assert len(loaded) == 2
+    assert fake.calls[0]["url"].endswith("/rest/v1/quantforge_candles")
+    assert fake.calls[0]["params"]["on_conflict"] == "provider,market,symbol,timeframe,ts"
+    assert fake.calls[0]["headers"]["Prefer"].startswith("resolution=merge-duplicates")
+    assert all(row["provider"] == "CCXT/kraken" for row in fake.rows)
+    assert fake.calls[1]["params"]["provider"] == "eq.CCXT/kraken"
+    assert cloud.last_candle_saved_at is not None
+    assert cloud.last_candle_error is None
+
+
+def test_minute_candle_persistence_rejects_invalid_ohlcv():
+    import pandas as pd
+    import pytest
+
+    cloud = SupabasePersistence("https://example.supabase.co", "service-role-test")
+    index = pd.date_range("2026-12-15T10:00:00Z", periods=1, freq="min")
+    invalid = pd.DataFrame({
+        "open": [100.0], "high": [99.0], "low": [98.0],
+        "close": [101.0], "volume": [1.0],
+    }, index=index)
+
+    with pytest.raises(ValueError, match="invalid OHLCV"):
+        cloud.save_market_candles(
+            "BTC/USD", "crypto", "1m", "CCXT/kraken", invalid
+        )
+
+
+def test_minute_candle_persistence_error_is_recorded_in_status():
+    import httpx
+    import pandas as pd
+    import pytest
+
+    class FailingClient:
+        def request(self, method, url, **kwargs):
+            request = httpx.Request(method, url)
+            response = httpx.Response(503, request=request)
+            return response
+
+    cloud = SupabasePersistence("https://example.supabase.co", "secret")
+    cloud.client = FailingClient()
+    index = pd.date_range("2026-12-15T10:00:00Z", periods=1, freq="min")
+    frame = pd.DataFrame({
+        "open": [100.0], "high": [102.0], "low": [99.0],
+        "close": [101.0], "volume": [1.0],
+    }, index=index)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        cloud.save_market_candles(
+            "BTC/USD", "crypto", "1m", "CCXT/kraken", frame
+        )
+
+    assert cloud.status()["last_candle_error"]
+    assert cloud.status()["last_error"]
