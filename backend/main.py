@@ -41,7 +41,8 @@ from .quant_research import (historical_scenario_analysis, monte_carlo_trade_pat
 from .indicators import atr
 from .risk_engine import portfolio_risk_report
 from .position_intelligence import assess_position, resolve_bar_exit
-from .persistence_safety import lock_broker_on_restore_failure, cloud_persistence_allows_entries
+from .persistence_safety import (lock_broker_on_restore_failure, cloud_persistence_allows_entries,
+    position_supervision_allows_entries)
 from .ai_schedule import daily_review_due
 from .scheduling import next_cycle_sleep
 from .portfolio_budget import dynamic_risk_budget
@@ -2083,6 +2084,13 @@ def _scan_impl(symbols:list[str]=["BTC/USD","ETH/USD","SOL/USD"],market:str="cry
       item["paper_execution"]={"opened":False,"reason":entry_guard.get("reason","Execution quote validation failed.")}
      elif not cloud_persistence_allows_entries(cloud_store):
       item["paper_execution"]={"opened":False,"reason":"Supabase persistence degraded; new paper entries are blocked until cloud persistence recovers."}
+     elif not position_supervision_allows_entries(
+         last_position_supervision_cycle, len(broker.positions)
+     )[0]:
+      supervision_allowed, supervision_reason = position_supervision_allows_entries(
+          last_position_supervision_cycle, len(broker.positions)
+      )
+      item["paper_execution"]={"opened":False,"reason":supervision_reason}
      elif not broker.paused and not broker.lock_reason:
       item["paper_execution"]=broker.open(
           Signal(**selected),risk_scale=analysis.get("risk_multiplier",1.0),
