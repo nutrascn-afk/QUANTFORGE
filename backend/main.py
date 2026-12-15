@@ -123,6 +123,37 @@ def scan_runtime_status(now=None):
             "age_seconds": round(age, 1), "stale_after_seconds": stale_after}
 
 
+def position_supervision_status(now=None):
+    """Expose minute-position supervisor freshness and fail-closed gaps."""
+    current = now or datetime.now(timezone.utc)
+    cycle = last_position_supervision_cycle
+    if not cycle or not cycle.get("ts"):
+        uptime = max(0.0, (current - APP_STARTED_AT).total_seconds())
+        return {"health": "waiting" if uptime <= 180 else "stale",
+                "age_seconds": None, "uptime_seconds": round(uptime, 1),
+                "stale_after_seconds": 180, "positions_seen": 0,
+                "checked": 0, "errors": 0, "history_gaps": 0}
+    try:
+        timestamp = datetime.fromisoformat(str(cycle["ts"]).replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        age = max(0.0, (current - timestamp).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return {"health": "unknown", "age_seconds": None,
+                "stale_after_seconds": 180, "positions_seen": cycle.get("positions_seen", 0),
+                "checked": cycle.get("checked", 0), "errors": cycle.get("errors", 0),
+                "history_gaps": cycle.get("history_gaps", 0)}
+    problems = any(int(cycle.get(key, 0) or 0) > 0
+                   for key in ("errors", "stale_data", "history_gaps"))
+    return {"health": "stale" if age > 180 else "degraded" if problems else "healthy",
+            "age_seconds": round(age, 1), "stale_after_seconds": 180,
+            "positions_seen": cycle.get("positions_seen", 0),
+            "checked": cycle.get("checked", 0), "processed_bars": cycle.get("processed_bars", 0),
+            "errors": cycle.get("errors", 0), "stale_data": cycle.get("stale_data", 0),
+            "history_gaps": cycle.get("history_gaps", 0), "closed": cycle.get("closed", 0),
+            "last_cycle_at": cycle.get("ts")}
+
+
 def completed_bar_as_of(frame):
     if frame is None or len(frame)==0:
         return datetime.now(timezone.utc)
@@ -1083,15 +1114,25 @@ async def telegram_webhook(request: Request):
 @app.get("/api/health")
 def health():
     scan_health = scan_runtime_status()
+    supervision = position_supervision_status()
     memory = runtime_memory_status()
+    last_scan = last_auto_scan_cycle or {}
     return {"status":"ok","mode":"paper-only","live_trading":False,
         "autorun":settings.bot_autorun,"auth_required":bool(settings.api_access_token),
         "persistence_enabled":cloud_store.enabled,
         "persistence_healthy":cloud_store.enabled and not cloud_store.last_error,
+        "persistence_last_saved_at":cloud_store.last_saved_at,
+        "persistence_error":cloud_store.last_error,
         "daily_ai_review_enabled":settings.ai_daily_review_enabled and bool(settings.gemini_api_keys),
         "scan_health":scan_health["health"],"scan_age_seconds":scan_health["age_seconds"],
+        "scan_last_completed_at":last_scan.get("ts"),
+        "scan_markets":[{"market":item.get("market"),"requested":item.get("requested"),
+            "scanned":item.get("scanned"),"errors":item.get("errors"),
+            "stale":item.get("stale"),"degraded":item.get("degraded")}
+            for item in last_scan.get("markets",[])],
+        "position_supervision":supervision,
         "memory_pressure":memory["pressure"],"memory_rss_mb":memory["rss_mb"],
-        "market_data_cache_entries":market_data.cache_status()["cache_entries"],
+        "market_data_cache":market_data.cache_status(),
         "version":"1.2.0"}
 
 @app.get("/api/data/providers")
