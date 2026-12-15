@@ -1133,6 +1133,7 @@ def health():
             for item in last_scan.get("markets",[])],
         "position_supervision":supervision,
         "memory_pressure":memory["pressure"],"memory_rss_mb":memory["rss_mb"],
+        "market_data_cache_entries":cache["cache_entries"],
         "market_data_cache":{
             "cache_entries":cache["cache_entries"],"cache_bytes":cache["cache_bytes"],
             "cache_max_bytes":cache["cache_max_bytes"],
