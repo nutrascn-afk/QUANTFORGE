@@ -126,7 +126,7 @@ def test_minute_candle_persistence_rejects_invalid_ohlcv():
         )
 
 
-def test_minute_candle_persistence_error_is_exposed_without_raw_status_leakage():
+def test_minute_candle_persistence_error_is_recorded_in_status():
     import httpx
     import pandas as pd
     import pytest
