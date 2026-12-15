@@ -75,3 +75,19 @@ def test_market_data_failure_is_recorded_and_not_cached(monkeypatch):
     assert status["provider_failures"] == 2
     assert status["cache_entries"] == 0
     assert status["last_error"] == "provider unavailable"
+
+
+def test_market_data_cache_enforces_memory_budget(monkeypatch):
+    market = MarketData()
+    market.CACHE_MAX_BYTES = 1
+    monkeypatch.setattr(market, "_candles_uncached", lambda *args: _frame())
+
+    # The fetched frame is returned to the caller but is not retained when it
+    # would exceed the cache's byte budget.
+    result = market.candles("BTC/USD", "crypto", "1h", 60)
+
+    assert len(result) == 3
+    status = market.cache_status()
+    assert status["cache_entries"] == 0
+    assert status["cache_bytes"] == 0
+    assert status["cache_max_bytes"] == 1
