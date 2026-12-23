@@ -53,6 +53,7 @@ from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
 from .historical_research import (start_historical_job, historical_job_status, historical_universe)
+from .runtime_memory import read_linux_memory_breakdown
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
 store=Store(settings.database_path);store.set_cloud(cloud_store)
@@ -96,7 +97,8 @@ def runtime_memory_status():
                 "warning" if rss_mb >= 430 else "normal")
     return {"rss_mb": round(rss_mb, 1) if rss_mb is not None else None,
             "limit_mb": 512, "pressure": pressure,
-            "warning_threshold_mb": 430, "critical_threshold_mb": 470}
+            "warning_threshold_mb": 430, "critical_threshold_mb": 470,
+            "breakdown": read_linux_memory_breakdown()}
 
 
 def scan_runtime_status(now=None):
@@ -1176,7 +1178,7 @@ def health():
             "stale":item.get("stale"),"degraded":item.get("degraded")}
             for item in last_scan.get("markets",[])],
         "position_supervision":supervision,
-        "memory_pressure":memory["pressure"],"memory_rss_mb":memory["rss_mb"],
+        "memory_pressure":memory["pressure"],"memory_rss_mb":memory["rss_mb"],"memory_diagnostics":memory["breakdown"],
         "market_data_cache_entries":cache["cache_entries"],
         "market_data_cache":{
             "cache_entries":cache["cache_entries"],"cache_bytes":cache["cache_bytes"],
