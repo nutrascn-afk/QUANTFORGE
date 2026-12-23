@@ -24,7 +24,6 @@ def read_linux_memory_breakdown(proc_root="/proc") -> dict:
         fd_count = sum(1 for _ in (root / "self" / "fd").iterdir())
     except OSError:
         pass
-    keys = ("Rss", "Pss", "Anonymous", "Private_Dirty", "Shared_Clean", "Shared_Dirty", "Swap")
     return {
         "available": bool(smaps or status),
         "unit": "KiB",
