@@ -53,6 +53,7 @@ from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
 from .historical_research import (start_historical_job, historical_job_status, historical_universe)
+from .runtime_memory import read_linux_memory_breakdown
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
 store=Store(settings.database_path);store.set_cloud(cloud_store)
@@ -96,7 +97,8 @@ def runtime_memory_status():
                 "warning" if rss_mb >= 430 else "normal")
     return {"rss_mb": round(rss_mb, 1) if rss_mb is not None else None,
             "limit_mb": 512, "pressure": pressure,
-            "warning_threshold_mb": 430, "critical_threshold_mb": 470}
+            "warning_threshold_mb": 430, "critical_threshold_mb": 470,
+            "breakdown": read_linux_memory_breakdown()}
 
 
 def scan_runtime_status(now=None):
