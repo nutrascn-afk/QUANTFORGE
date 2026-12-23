@@ -5,12 +5,12 @@ def test_memory_breakdown_reads_only_aggregate_proc_counters(tmp_path):
     proc = tmp_path / "self"
     proc.mkdir()
     (proc / "smaps_rollup").write_text(
-        "Rss: 12000 kB\\nPss: 9000 kB\\nAnonymous: 7000 kB\\n"
-        "Private_Dirty: 6500 kB\\nShared_Clean: 1000 kB\\n"
-        "Shared_Dirty: 500 kB\\nSwap: 0 kB\\n",
+        "Rss: 12000 kB\nPss: 9000 kB\nAnonymous: 7000 kB\n"
+        "Private_Dirty: 6500 kB\nShared_Clean: 1000 kB\n"
+        "Shared_Dirty: 500 kB\nSwap: 0 kB\n",
         encoding="ascii",
     )
-    (proc / "status").write_text("VmHWM: 14000 kB\\nThreads: 8\\n", encoding="ascii")
+    (proc / "status").write_text("VmHWM: 14000 kB\nThreads: 8\n", encoding="ascii")
     (proc / "fd").mkdir()
     (proc / "fd" / "0").touch()
     (proc / "fd" / "1").touch()
