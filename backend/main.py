@@ -53,6 +53,7 @@ from .advanced_research import replay_execution
 from .macro import fetch_macro_context
 from .fundamentals import get_fundamentals
 from .historical_research import (start_historical_job, historical_job_status, historical_universe)
+from .supervision_events import PositionHistoryGapEventGate
 settings.validate()
 cloud_store=SupabasePersistence(settings.supabase_url,settings.supabase_secret_key)
 store=Store(settings.database_path);store.set_cloud(cloud_store)
@@ -75,6 +76,7 @@ APP_STARTED_AT=datetime.now(timezone.utc)
 last_auto_scan_cycle=None
 last_auto_scan_alert_fingerprint=None
 last_position_supervision_cycle=None
+position_history_gap_events=PositionHistoryGapEventGate(max_entries=256)
 macro_context_cache={"status":"pending","indicators":[],"errors":[],"warning":"Waiting for first FRED refresh."}
 
 MAX_DATA_AGE_SECONDS = {
@@ -881,12 +883,18 @@ def supervise_open_positions_once():
             if missing_history:
                 history_gaps+=1
                 errors+=1
-                store.log("position_supervision_history_gap",{
-                    "symbol":snapshot.symbol,"last_processed_bar":last_processed.isoformat(),
-                    "oldest_available_bar":oldest_bar.isoformat(),
-                    "detail":"Required minute history is incomplete; position is not advanced."
-                })
+                if position_history_gap_events.should_log(
+                    snapshot.symbol, last_processed.isoformat(), oldest_bar.isoformat()
+                ):
+                    store.log("position_supervision_history_gap",{
+                        "symbol":snapshot.symbol,"last_processed_bar":last_processed.isoformat(),
+                        "oldest_available_bar":oldest_bar.isoformat(),
+                        "detail":"Required minute history is incomplete; position is not advanced."
+                    })
                 continue
+            # Emit one new gap event only when the gap identity changes. A
+            # complete provider-consistent history clears the suppression key.
+            position_history_gap_events.clear(snapshot.symbol)
             pending=completed.loc[(completed.index > opened_at) & (completed.index > last_processed)]
             if pending.empty:
                 continue
