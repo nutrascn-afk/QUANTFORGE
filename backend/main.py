@@ -45,6 +45,7 @@ from .persistence_safety import (lock_broker_on_restore_failure, cloud_persisten
     position_supervision_allows_entries)
 from .ai_schedule import daily_review_due
 from .scheduling import next_cycle_sleep
+from .supervision_runtime import log_supervision_loop_error
 from .portfolio_budget import dynamic_risk_budget
 from .portfolio_management import build_portfolio_capital_report
 from .strategy_lab import strategy_lab_report
@@ -993,7 +994,11 @@ async def position_supervision_loop():
         try:
             await asyncio.to_thread(supervise_open_positions_once)
         except Exception as exc:
-            store.log("position_supervision_loop_error",{"error":str(exc)})
+            # Telemetry can fail with the same SQLite lock that interrupted the
+            # cycle. Never let a secondary logging failure terminate this
+            # long-lived safety supervisor; keep retrying and keep entries
+            # fail-closed while its last successful cycle becomes stale.
+            log_supervision_loop_error(store.log, exc)
         elapsed=loop.time()-cycle_started
         await asyncio.sleep(next_cycle_sleep(interval_seconds,elapsed))
 
