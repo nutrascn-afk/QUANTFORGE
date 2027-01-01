@@ -9,6 +9,7 @@ on:
       - "frontend/**"
       - "render.yaml"
       - "requirements.txt"
+      - "tests/test_keepalive_workflow.py"
   schedule:
     # Offset from minute 0 to reduce GitHub Actions high-load scheduling delays.
     - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
@@ -33,13 +34,30 @@ jobs:
           for attempt in 1 2 3; do
             if response=$(curl --fail --silent --show-error --max-time 25 "$HEALTH_URL"); then
               echo "$response"
-              if echo "$response" | jq -e '.status == "ok" and .mode == "paper-only" and .live_trading == false and .autorun == true and .persistence_enabled == true and .persistence_healthy == true and .daily_ai_review_enabled == true and .scan_health != "stale" and .memory_pressure != "critical"' >/dev/null; then
+              if echo "$response" | jq -e '
+                .status == "ok" and
+                .mode == "paper-only" and
+                .live_trading == false and
+                .autorun == true and
+                .persistence_enabled == true and
+                .persistence_healthy == true and
+                .daily_ai_review_enabled == true and
+                .scan_health == "healthy" and
+                .memory_pressure == "normal" and
+                .position_supervision.health == "healthy" and
+                (.scan_markets | type == "array" and length == 6 and
+                  all(.[]; (.requested | type == "number" and . > 0) and
+                    .scanned == .requested and
+                    (.errors // 0) == 0 and
+                    (.stale // 0) == 0 and
+                    (.degraded // 0) == 0))
+              ' >/dev/null; then
                 exit 0
               fi
-              echo "Health endpoint responded, but paper-only or autorun assertions failed."
+              echo "Health endpoint responded, but one or more paper-safety, supervision, memory, or six-market freshness assertions failed."
             fi
             echo "Health check attempt $attempt failed."
             sleep 10
           done
-          echo "QUANTFORGE health endpoint did not respond successfully."
+          echo "QUANTFORGE health endpoint did not satisfy the operational safety checks."
           exit 1
